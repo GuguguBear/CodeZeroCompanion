@@ -107,15 +107,15 @@ fn n_operator_avatar(ui: &mut egui::Ui, texture: Option<&TextureHandle>, callsig
     painter.circle_stroke(egui::pos2(rect.right() - 5.0, rect.bottom() - 5.0), 4.0, Stroke::new(0.6, n_alpha(if active { N_AMBER } else { N_FAINT }, 80)));
 }
 
-fn n_metric_tile(ui: &mut egui::Ui, width: f32, label: &str, value: &str, tone: Color32, active: bool) {
+fn n_metric_tile(ui: &mut egui::Ui, width: f32, label: &str, value: &str, tone: Color32, active: bool, value_size: f32) {
     let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 43.0), Sense::hover());
     let hovered = response.hovered();
-    let painter = ui.painter();
+    let painter = ui.painter().with_clip_rect(rect);
     painter.rect_filled(rect, 0.0, n_alpha(tone, if hovered { 16 } else { 9 }));
     painter.rect_stroke(rect, 0.0, Stroke::new(1.0_f32, n_alpha(tone, if active { 78 } else { 38 })), egui::StrokeKind::Inside);
     painter.rect_filled(Rect::from_min_size(rect.min, egui::vec2(2.0, rect.height())), 0.0, n_alpha(tone, if active { 210 } else { 75 }));
     painter.text(egui::pos2(rect.left() + 8.0, rect.top() + 12.0), Align2::LEFT_CENTER, label, cz_mono(10.5), N_FAINT);
-    painter.text(egui::pos2(rect.left() + 8.0, rect.top() + 29.0), Align2::LEFT_CENTER, value, cz_mono(15.0), if active { tone } else { N_WHITE });
+    painter.text(egui::pos2(rect.left() + 8.0, rect.top() + 29.0), Align2::LEFT_CENTER, value, cz_mono(value_size), if active { tone } else { N_WHITE });
     painter.circle_filled(egui::pos2(rect.right() - 8.0, rect.top() + 10.0), 1.8, n_alpha(tone, if active { 220 } else { 75 }));
 }
 
@@ -147,8 +147,6 @@ fn n_duty_button(ui: &mut egui::Ui, on_call: bool, busy: bool) -> egui::Response
         "进入值班序列  /  GO ON CALL"
     };
     painter.text(egui::pos2(rect.left() + 29.0, cy), Align2::LEFT_CENTER, label, cz_mono(12.0), if busy { N_FAINT } else { tone });
-    let right = if busy { "···" } else if on_call { "LIVE" } else { "READY" };
-    painter.text(egui::pos2(rect.right() - 11.0, cy), Align2::RIGHT_CENTER, right, cz_mono(10.0), n_alpha(tone, if busy { 70 } else { 145 }));
     response
 }
 
@@ -978,11 +976,11 @@ impl CompanionApp {
                         let gap = 5.0;
                         let tile = ((ui.available_width() - gap * 2.0) / 3.0).max(56.0);
                         ui.horizontal(|ui| {
-                            n_metric_tile(ui, tile, "ID", if member_no.is_empty() { "CZ----" } else { member_no.as_str() }, N_MINT, true);
+                            n_metric_tile(ui, tile, "ID", if member_no.is_empty() { "CZ----" } else { member_no.as_str() }, N_MINT, true, 12.5);
                             ui.add_space(gap);
-                            n_metric_tile(ui, tile, "REP", &format!("{:.0}", reputation), N_AMBER, reputation > 0.0);
+                            n_metric_tile(ui, tile, "REP", &format!("{:.0}", reputation), N_AMBER, reputation > 0.0, 12.5);
                             ui.add_space(gap);
-                            n_metric_tile(ui, tile, "RES", &format!("{:.0}", total_rescues), N_MINT, total_rescues > 0.0);
+                            n_metric_tile(ui, tile, "RES", &format!("{:.0}", total_rescues), N_MINT, total_rescues > 0.0, 12.5);
                         });
                         ui.add_space(4.0);
                         n_kv(ui, "平均评价", &format!("{:.2} ★", avg_rating), N_AMBER);
@@ -1011,11 +1009,11 @@ impl CompanionApp {
                         let gap = 6.0;
                         let tile = ((ui.available_width() - gap * 2.0) / 3.0).max(52.0);
                         ui.horizontal(|ui| {
-                            n_metric_tile(ui, tile, "OPEN", &format!("{:02}", open), if open > 0 { N_SIGNAL } else { N_MINT }, open > 0);
+                            n_metric_tile(ui, tile, "OPEN", &format!("{:02}", open), if open > 0 { N_SIGNAL } else { N_MINT }, open > 0, 15.0);
                             ui.add_space(gap);
-                            n_metric_tile(ui, tile, "ACTIVE", &format!("{:02}", active), N_MINT, active > 0);
+                            n_metric_tile(ui, tile, "ACTIVE", &format!("{:02}", active), N_MINT, active > 0, 15.0);
                             ui.add_space(gap);
-                            n_metric_tile(ui, tile, "ON CALL", &format!("{:02}", oncall), N_AMBER, oncall > 0);
+                            n_metric_tile(ui, tile, "ON CALL", &format!("{:02}", oncall), N_AMBER, oncall > 0, 15.0);
                         });
                         ui.add_space(5.0);
                         ui.label(RichText::new(if availability == "on_call" { "● 值班序列已激活 / LINKED" } else { "○ 当前离线 / MUTED" }).font(cz_mono(11.0)).color(if availability == "on_call" { N_AMBER } else { N_FAINT }));
