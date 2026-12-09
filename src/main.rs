@@ -402,7 +402,7 @@ fn save_config(config: &Config) {
     }
 }
 
-fn autostart_file() -> Option<PathBuf> {
+fn autostart_legacy_file() -> Option<PathBuf> {
     let appdata = std::env::var_os("APPDATA")?;
     Some(PathBuf::from(appdata)
         .join("Microsoft")
@@ -413,25 +413,141 @@ fn autostart_file() -> Option<PathBuf> {
         .join("CodeZeroCompanion.cmd"))
 }
 
+#[cfg(target_os = "windows")]
+#[link(name = "advapi32")]
+extern "system" {
+    fn RegCreateKeyExW(
+        hkey: *mut std::ffi::c_void,
+        sub_key: *const u16,
+        reserved: u32,
+        class: *const u16,
+        options: u32,
+        desired: u32,
+        security_attributes: *mut std::ffi::c_void,
+        result: *mut *mut std::ffi::c_void,
+        disposition: *mut u32,
+    ) -> i32;
+    fn RegSetValueExW(
+        hkey: *mut std::ffi::c_void,
+        value_name: *const u16,
+        reserved: u32,
+        value_type: u32,
+        data: *const u8,
+        data_len: u32,
+    ) -> i32;
+    fn RegDeleteValueW(hkey: *mut std::ffi::c_void, value_name: *const u16) -> i32;
+    fn RegCloseKey(hkey: *mut std::ffi::c_void) -> i32;
+}
+
+#[cfg(target_os = "windows")]
+fn native_autostart(enabled: bool) -> Result<(), i32> {
+    const HKEY_CURRENT_USER: *mut std::ffi::c_void = -2147483647isize as *mut std::ffi::c_void;
+    const KEY_SET_VALUE: u32 = 0x0002;
+    const REG_SZ: u32 = 1;
+    const ERROR_FILE_NOT_FOUND: i32 = 2;
+
+    let exe = std::env::current_exe().map_err(|_| 2)?;
+    let sub_key = wide_string(r"Software\Microsoft\Windows\CurrentVersion\Run");
+    let value_name = wide_string("CodeZeroCompanion");
+    let mut key: *mut std::ffi::c_void = std::ptr::null_mut();
+    let mut disposition = 0u32;
+    let status = unsafe {
+        RegCreateKeyExW(
+            HKEY_CURRENT_USER,
+            sub_key.as_ptr(),
+            0,
+            std::ptr::null(),
+            0,
+            KEY_SET_VALUE,
+            std::ptr::null_mut(),
+            &mut key,
+            &mut disposition,
+        )
+    };
+    if status != 0 {
+        return Err(status);
+    }
+
+    let result = if enabled {
+        let command = format!("\"{}\"", exe.display());
+        let data: Vec<u8> = command
+            .encode_utf16()
+            .flat_map(|unit| unit.to_le_bytes())
+            .chain([0, 0])
+            .collect();
+        let status = unsafe {
+            RegSetValueExW(
+                key,
+                value_name.as_ptr(),
+                0,
+                REG_SZ,
+                data.as_ptr(),
+                data.len() as u32,
+            )
+        };
+        if status == 0 { Ok(()) } else { Err(status) }
+    } else {
+        let status = unsafe { RegDeleteValueW(key, value_name.as_ptr()) };
+        if status == 0 || status == ERROR_FILE_NOT_FOUND { Ok(()) } else { Err(status) }
+    };
+
+    unsafe {
+        RegCloseKey(key);
+    }
+    result
+}
+
+#[cfg(target_os = "windows")]
+fn shell_autostart(enabled: bool) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    use std::process::{Command, Stdio};
+
+    let run_key = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
+    let mut command = Command::new("reg.exe");
+    if enabled {
+        let exe = std::env::current_exe().map_err(|error| format!("无法定位程序路径：{error}"))?;
+        let value = format!("\"{}\"", exe.display());
+        command.args(["add", run_key, "/v", "CodeZeroCompanion", "/t", "REG_SZ", "/d", &value, "/f"]);
+    } else {
+        command.args(["delete", run_key, "/v", "CodeZeroCompanion", "/f"]);
+    }
+    let output = command
+        .creation_flags(0x0800_0000)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .map_err(|error| format!("无法启动注册表工具：{error}"))?;
+    if enabled && !output.status.success() {
+        return Err(format!("reg.exe 退出码 {:?}", output.status.code()));
+    }
+    if !enabled && !output.status.success() && output.status.code() != Some(1) {
+        return Err(format!("reg.exe 退出码 {:?}", output.status.code()));
+    }
+    Ok(())
+}
+
 fn apply_autostart(enabled: bool) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
-        let file = autostart_file().ok_or_else(|| "无法定位当前用户启动目录。".to_owned())?;
-        if enabled {
-            let exe = std::env::current_exe().map_err(|error| format!("无法定位程序路径：{error}"))?;
-            if let Some(parent) = file.parent() {
-                fs::create_dir_all(parent).map_err(|error| format!("无法创建启动目录：{error}"))?;
+        let native_error = native_autostart(enabled).err();
+        if native_error.is_none() {
+            if let Some(legacy) = autostart_legacy_file() {
+                let _ = fs::remove_file(legacy);
             }
-            let content = format!("@echo off\r\nstart \"\" \"{}\"\r\n", exe.display());
-            fs::write(&file, content).map_err(|error| format!("无法写入启动脚本：{error}"))?;
-        } else {
-            match fs::remove_file(&file) {
-                Ok(()) => {}
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                Err(error) => return Err(format!("无法移除启动脚本：{error}")),
-            }
+            return Ok(());
         }
-        Ok(())
+        let shell_error = shell_autostart(enabled).err();
+        if shell_error.is_none() {
+            if let Some(legacy) = autostart_legacy_file() {
+                let _ = fs::remove_file(legacy);
+            }
+            return Ok(());
+        }
+        return Err(format!(
+            "无法写入当前用户启动项（注册表错误 {}；{}）。请检查安全软件或组策略，也可以在 Windows 设置 → 应用 → 启动 中手动启用。",
+            native_error.unwrap_or(-1),
+            shell_error.unwrap_or_else(|| "reg.exe 未返回错误".to_owned())
+        ));
     }
     #[cfg(not(target_os = "windows"))]
     {
@@ -439,7 +555,6 @@ fn apply_autostart(enabled: bool) -> Result<(), String> {
         Err("当前系统不支持 Windows 自启动。".to_owned())
     }
 }
-
 
 fn detect_log_path() -> String {
     let mut candidates = [LIVE_LOG, PTU_LOG]
