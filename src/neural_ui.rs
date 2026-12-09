@@ -500,13 +500,13 @@ impl CompanionApp {
         egui::SidePanel::left("neural_left_rail")
             .exact_width(238.0)
             .resizable(false)
-            .frame(egui::Frame::none().fill(Color32::from_rgba_unmultiplied(3, 8, 10, 196)).inner_margin(egui::Margin::symmetric(0, 0)))
+            .frame(egui::Frame::none().fill(Color32::from_rgba_unmultiplied(3, 8, 10, 196)).inner_margin(egui::Margin::symmetric(8, 0)))
             .show(ctx, |ui| {
                 ui.add_space(11.0);
                 egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                     ui.add_space(0.0);
                     n_card(ui, "OPERATOR", "身份链路", N_MINT, |ui| {
-                        ui.label(RichText::new(if callsign.is_empty() { "SCANNING" } else { callsign.as_str() }).font(cz_display(21.0)).color(N_WHITE).strong());
+                        ui.add_sized([ui.available_width(), 28.0], egui::Label::new(RichText::new(if callsign.is_empty() { "SCANNING" } else { callsign.as_str() }).font(cz_display(21.0)).color(N_WHITE).strong()).truncate());
                         ui.horizontal(|ui| {
                             ui.label(RichText::new(role).font(cz_mono(12.0)).color(N_FAINT));
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -514,7 +514,7 @@ impl CompanionApp {
                             });
                         });
                         ui.add_space(6.0);
-                        ui.horizontal(|ui| {
+                        ui.horizontal_wrapped(|ui| {
                             n_chip(ui, "ID", if member_no.is_empty() { "CZ----" } else { member_no.as_str() }, N_MINT);
                             n_chip(ui, "REP", &format!("{:.0}", reputation), N_AMBER);
                             n_chip(ui, "RES", &format!("{:.0}", total_rescues), N_MINT);
@@ -539,7 +539,7 @@ impl CompanionApp {
                     });
 
                     n_card(ui, "NETWORK", "全网脉冲", N_MINT, |ui| {
-                        ui.horizontal(|ui| {
+                        ui.horizontal_wrapped(|ui| {
                             let open = counts.get("open").and_then(|value| value.as_u64()).unwrap_or(0);
                             let active = counts.get("active").and_then(|value| value.as_u64()).unwrap_or(0);
                             let oncall = counts.get("onCall").and_then(|value| value.as_u64()).unwrap_or(0);
@@ -577,9 +577,11 @@ impl CompanionApp {
                             if flat_button(ui, "−", N_MINT).clicked() { self.adjust_font_scale(-0.05, ctx); }
                             ui.label(RichText::new(format!("{}%", self.font_percent())).font(cz_mono(12.0)).color(N_WHITE));
                             if flat_button(ui, "+", N_MINT).clicked() { self.adjust_font_scale(0.05, ctx); }
-                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                if flat_button(ui, if self.sound_enabled { "SOUND / ON" } else { "SOUND / OFF" }, if self.sound_enabled { N_MINT } else { N_FAINT }).clicked() { self.toggle_sound(); }
-                            });
+                        });
+                        ui.add_space(2.0);
+                        ui.horizontal_wrapped(|ui| {
+                            if flat_button(ui, if self.sound_enabled { "SOUND / ON" } else { "SOUND / OFF" }, if self.sound_enabled { N_MINT } else { N_FAINT }).clicked() { self.toggle_sound(); }
+                            ui.label(RichText::new("自动刷新").font(cz_mono(12.0)).color(N_FAINT));
                         });
                         ui.add_space(4.0);
                         ui.label(RichText::new(format!("v{}  /  NEURAL FIELD", env!("CARGO_PKG_VERSION"))).font(cz_mono(12.0)).color(N_FAINT));
@@ -650,7 +652,7 @@ impl CompanionApp {
                 let system = n_str(listing, "system");
                 ui.horizontal(|ui| {
                     n_chip(ui, kind, &format!("{:.0}", quantity), if side == "buy" { N_MINT } else { N_AMBER });
-                    ui.label(RichText::new(item).font(cz_mono(12.0)).color(N_WHITE).strong());
+                    ui.add(egui::Label::new(RichText::new(item).font(cz_mono(12.0)).color(N_WHITE).strong()).truncate());
                 });
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(if system.is_empty() { "UEE".to_owned() } else { system }).font(cz_mono(12.0)).color(N_FAINT));
@@ -715,7 +717,7 @@ impl CompanionApp {
         egui::SidePanel::right("neural_right_rail")
             .exact_width(304.0)
             .resizable(false)
-            .frame(egui::Frame::none().fill(Color32::from_rgba_unmultiplied(3, 8, 10, 196)).inner_margin(egui::Margin::symmetric(0, 0)))
+            .frame(egui::Frame::none().fill(Color32::from_rgba_unmultiplied(3, 8, 10, 196)).inner_margin(egui::Margin::symmetric(8, 0)))
             .show(ctx, |ui| {
                 ui.add_space(11.0);
                 egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
@@ -797,7 +799,7 @@ impl CompanionApp {
         let phase_color = n_phase_color(phase);
         let log_online = self.log_status.starts_with("在线");
         egui::CentralPanel::default()
-            .frame(egui::Frame::none().fill(Color32::TRANSPARENT).inner_margin(egui::Margin::symmetric(0, 0)))
+            .frame(egui::Frame::none().fill(Color32::TRANSPARENT).inner_margin(egui::Margin::symmetric(10, 0)))
             .show(ctx, |ui| {
                 let rect = ui.max_rect();
                 let time = ui.input(|input| input.time) as f32;
