@@ -2060,7 +2060,7 @@ impl CompanionApp {
                             ui.label(RichText::new("CODE ZERO").font(cz_mono(14.0)).color(INK).strong());
                             ui.label(RichText::new("// 现场终端").font(cz_mono(12.0)).color(FAINT));
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                ui.label(RichText::new("v0.4.3  //  安全接入").font(cz_mono(12.0)).color(FAINT));
+                                ui.label(RichText::new(format!("v{}  //  安全接入", env!("CARGO_PKG_VERSION"))).font(cz_mono(12.0)).color(FAINT));
                             });
                         });
                         ui.add_space(4.0);
