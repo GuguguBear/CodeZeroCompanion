@@ -88,6 +88,51 @@ fn n_chip(ui: &mut egui::Ui, label: &str, value: &str, tone: Color32) {
         });
 }
 
+fn n_metric_tile(ui: &mut egui::Ui, width: f32, label: &str, value: &str, tone: Color32, active: bool) {
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 43.0), Sense::hover());
+    let hovered = response.hovered();
+    let painter = ui.painter();
+    painter.rect_filled(rect, 0.0, n_alpha(tone, if hovered { 16 } else { 9 }));
+    painter.rect_stroke(rect, 0.0, Stroke::new(1.0_f32, n_alpha(tone, if active { 78 } else { 38 })), egui::StrokeKind::Inside);
+    painter.rect_filled(Rect::from_min_size(rect.min, egui::vec2(2.0, rect.height())), 0.0, n_alpha(tone, if active { 210 } else { 75 }));
+    painter.text(egui::pos2(rect.left() + 8.0, rect.top() + 12.0), Align2::LEFT_CENTER, label, cz_mono(10.5), N_FAINT);
+    painter.text(egui::pos2(rect.left() + 8.0, rect.top() + 29.0), Align2::LEFT_CENTER, value, cz_mono(15.0), if active { tone } else { N_WHITE });
+    painter.circle_filled(egui::pos2(rect.right() - 8.0, rect.top() + 10.0), 1.8, n_alpha(tone, if active { 220 } else { 75 }));
+}
+
+fn n_duty_button(ui: &mut egui::Ui, on_call: bool, busy: bool) -> egui::Response {
+    let tone = if on_call { N_AMBER } else { N_MINT };
+    let time = ui.input(|input| input.time) as f32;
+    let (rect, response) = ui.allocate_exact_size(
+        egui::vec2(ui.available_width(), 42.0),
+        if busy { Sense::hover() } else { Sense::click() },
+    );
+    let hovered = response.hovered() && !busy;
+    let pressed = response.is_pointer_button_down_on() && !busy;
+    let fill_alpha = if busy { 7 } else if pressed { 42 } else if hovered { 30 } else { 18 };
+    let painter = ui.painter();
+    painter.rect_filled(rect, 0.0, n_alpha(tone, fill_alpha));
+    painter.rect_stroke(rect, 0.0, Stroke::new(1.2_f32, n_alpha(tone, if busy { 48 } else if hovered { 150 } else { 105 })), egui::StrokeKind::Inside);
+    painter.rect_filled(Rect::from_min_size(rect.min, egui::vec2(3.0, rect.height())), 0.0, n_alpha(tone, if busy { 70 } else { 225 }));
+    let cy = rect.center().y;
+    let pulse = if on_call { 0.5 + 0.5 * (time * 3.2).sin() } else { 0.0 };
+    painter.circle_filled(egui::pos2(rect.left() + 15.0, cy), 3.0 + pulse * 1.2, n_alpha(tone, if busy { 90 } else { 230 }));
+    if on_call && !busy {
+        painter.circle_stroke(egui::pos2(rect.left() + 15.0, cy), 7.0 + pulse * 3.0, Stroke::new(0.7, n_alpha(tone, (80.0 * (1.0 - pulse * 0.4)) as u8)));
+    }
+    let label = if busy {
+        "正在同步值班状态  /  SYNCING"
+    } else if on_call {
+        "结束本轮值班  /  OFF DUTY"
+    } else {
+        "进入值班序列  /  GO ON CALL"
+    };
+    painter.text(egui::pos2(rect.left() + 29.0, cy), Align2::LEFT_CENTER, label, cz_mono(12.0), if busy { N_FAINT } else { tone });
+    let right = if busy { "···" } else if on_call { "LIVE" } else { "READY" };
+    painter.text(egui::pos2(rect.right() - 11.0, cy), Align2::RIGHT_CENTER, right, cz_mono(10.0), n_alpha(tone, if busy { 70 } else { 145 }));
+    response
+}
+
 fn n_button(ui: &mut egui::Ui, label: &str, tone: Color32, enabled: bool) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 31.0), if enabled { Sense::click() } else { Sense::hover() });
     let hovered = response.hovered() && enabled;
@@ -931,17 +976,26 @@ impl CompanionApp {
                         n_kv(ui, "日志", &self.log_status, if self.log_status.starts_with("在线") { N_MINT } else { N_AMBER });
                     });
 
-                    n_card(ui, "NETWORK", "全网脉冲", N_MINT, |ui| {
-                        ui.horizontal_wrapped(|ui| {
-                            let open = counts.get("open").and_then(|value| value.as_u64()).unwrap_or(0);
-                            let active = counts.get("active").and_then(|value| value.as_u64()).unwrap_or(0);
-                            let oncall = counts.get("onCall").and_then(|value| value.as_u64()).unwrap_or(0);
-                            n_chip(ui, "OPEN", &format!("{:02}", open), if open > 0 { N_SIGNAL } else { N_MINT });
-                            n_chip(ui, "ACTIVE", &format!("{:02}", active), N_MINT);
-                            n_chip(ui, "ON CALL", &format!("{:02}", oncall), N_AMBER);
+                    let network_tone = if availability == "on_call" { N_AMBER } else { N_MINT };
+                    n_card(ui, "NETWORK", "全网脉冲", network_tone, |ui| {
+                        let open = counts.get("open").and_then(|value| value.as_u64()).unwrap_or(0);
+                        let active = counts.get("active").and_then(|value| value.as_u64()).unwrap_or(0);
+                        let oncall = counts.get("onCall").and_then(|value| value.as_u64()).unwrap_or(0);
+                        let gap = 6.0;
+                        let tile = ((ui.available_width() - gap * 2.0) / 3.0).max(52.0);
+                        ui.horizontal(|ui| {
+                            n_metric_tile(ui, tile, "OPEN", &format!("{:02}", open), if open > 0 { N_SIGNAL } else { N_MINT }, open > 0);
+                            ui.add_space(gap);
+                            n_metric_tile(ui, tile, "ACTIVE", &format!("{:02}", active), N_MINT, active > 0);
+                            ui.add_space(gap);
+                            n_metric_tile(ui, tile, "ON CALL", &format!("{:02}", oncall), N_AMBER, oncall > 0);
                         });
                         ui.add_space(5.0);
-                        n_button(ui, if availability == "on_call" { "结束本轮值班  /  OFF DUTY" } else { "进入值班序列  /  GO ON CALL" }, if availability == "on_call" { N_AMBER } else { N_MINT }, !self.action_busy).clicked().then(|| self.toggle_duty());
+                        ui.label(RichText::new(if availability == "on_call" { "● 值班序列已激活 / LINKED" } else { "○ 当前离线 / MUTED" }).font(cz_mono(11.0)).color(if availability == "on_call" { N_AMBER } else { N_FAINT }));
+                        ui.add_space(4.0);
+                        if n_duty_button(ui, availability == "on_call", self.action_busy).clicked() {
+                            self.toggle_duty();
+                        }
                     });
 
                     n_card(ui, "QUICK LINK", "现场动作", N_MINT, |ui| {

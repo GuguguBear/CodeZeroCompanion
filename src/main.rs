@@ -2035,6 +2035,7 @@ impl CompanionApp {
             .and_then(|value| value.as_str())
             .unwrap_or("off_duty");
         let target = if availability == "on_call" { "off_duty" } else { "on_call" };
+        self.last_pulse = Some((Instant::now(), if target == "on_call" { accent() } else { amber() }));
         self.action_busy = true;
         self.action_error = None;
         self.pending_action = Some(PendingAction::Duty);
