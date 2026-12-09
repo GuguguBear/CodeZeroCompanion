@@ -3096,6 +3096,24 @@ impl CompanionApp {
         }
     }
 
+    fn neural_auth_sequence(&self, ctx: &egui::Context) {
+        if !self.auth_overlay_active() { return; }
+        let (stage, started) = match self.auth_phase {
+            AuthPhase::Checking => (neural_ui::AuthStage::Checking, self.auth_started),
+            AuthPhase::Granted => (neural_ui::AuthStage::Granted, self.entrance_started),
+            AuthPhase::Failed => (neural_ui::AuthStage::Failed, self.failed_at),
+            AuthPhase::Token => return,
+        };
+        let elapsed = started.map(|started| started.elapsed().as_secs_f32()).unwrap_or(0.0);
+        neural_ui::paint_auth_sequence(
+            ctx,
+            stage,
+            elapsed,
+            self.auth_error.as_deref(),
+            &self.user_name(),
+        );
+    }
+
     fn auth_overlay(&mut self, ctx: &egui::Context) {
         if !self.auth_overlay_active() { return; }
         let now = Instant::now();
@@ -5204,7 +5222,11 @@ impl eframe::App for CompanionApp {
             if !auth_active || self.auth_phase == AuthPhase::Token {
                 if self.config.neural_ui { self.neural_link_screen(ctx); } else { self.link_screen(ctx); }
             }
-            self.auth_overlay(ctx);
+            if self.config.neural_ui {
+                self.neural_auth_sequence(ctx);
+            } else {
+                self.auth_overlay(ctx);
+            }
             self.update_overlay(ctx);
             if self.config.neural_ui { neural_ui::paint_neural_overlay(ctx); } else { paint_crt_overlay(ctx); }
             paint_window_frame(ctx);

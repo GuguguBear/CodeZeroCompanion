@@ -1,6 +1,6 @@
 # CODE ZERO / FIELD COMPANION
 
-面向《星际公民》CODE ZERO 救援网络的 Windows 现场终端。当前版本 **v0.5.4 / NEURAL FIELD**。
+面向《星际公民》CODE ZERO 救援网络的 Windows 现场终端。当前版本 **v0.5.5 / NEURAL FIELD**。
 
 官网介绍：https://cz.cltbbs.com/companion
 
@@ -25,6 +25,8 @@ CodeZeroCompanion 是 CODE ZERO 网站的信标网络桌面客户端。
 - 接受医疗信标、发布医疗求援、完成确认、双向评价、例外交接、关闭信标
 - 本地事件日志、提示音、系统托盘、开机自启、窗口位置记忆
 - NEURAL FIELD：程序化神经核心、94 节点动态网、丝带环、事件冲击波与全息 HUD
+- 生命感核心：瞳孔跟随鼠标、自然眨眼、节点漂移、突触闪烁与点击脉冲
+- 认证过场：TOKEN 校验、授权、拒绝共用同一套神经孔径动画；成功绽放、失败碎裂
 - 三栏现场布局：操作员、现场状态、任务链、实时信号、网络动态、排行榜
 - 值班切换：进入 / 结束值班，与网站 availability 同步
 - 星际市场脉冲：最新玩家出售 / 求购挂单与价格
@@ -103,7 +105,7 @@ https://github.com/GuguguBear/CodeZeroCompanion/releases/latest
 4. 把令牌粘贴到 NEURAL ACCESS 接入界面
 5. 按回车接入
 
-当前版本为 **v0.5.4**，发布包没有购买代码签名证书，Windows SmartScreen 可能提示未知发布者。这是发布环境限制，不是程序功能限制。
+当前版本为 **v0.5.5**，发布包没有购买代码签名证书，Windows SmartScreen 可能提示未知发布者。这是发布环境限制，不是程序功能限制。
 
 ## 从源码构建
 
