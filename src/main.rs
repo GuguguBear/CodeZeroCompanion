@@ -2323,9 +2323,11 @@ impl CompanionApp {
                         ui.add_space(3.0);
                         ui.label(RichText::new("把网站个人档案中生成的令牌填入下方，按回车或点执行。").font(cz_mono(12.0)).color(MUTED));
                         ui.add_space(6.0);
+                        let checking = self.auth_phase == AuthPhase::Checking;
                         ui.horizontal(|ui| {
                             ui.label(RichText::new("令牌 >").font(cz_mono(13.0)).color(accent_dim()));
-                            let input_width = (ui.available_width() - 9.0).max(120.0);
+                            let button_width = 126.0;
+                            let input_width = (ui.available_width() - button_width - 14.0).max(120.0);
                             let response = ui.add_sized(
                                 [input_width, 30.0],
                                 egui::TextEdit::singleline(&mut self.token_input)
@@ -2338,28 +2340,26 @@ impl CompanionApp {
                             if response.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter)) {
                                 self.begin_auth();
                             }
+                            ui.add_space(8.0);
+                            if dos_action_button(ui, "[ 执行接入 ]", !checking).clicked() && !checking {
+                                self.begin_auth();
+                            }
                         });
                         if let Some(error) = &self.auth_error {
                             ui.add_space(5.0);
                             ui.label(RichText::new(format!("[错误] {error}")).font(cz_mono(12.0)).color(SIGNAL));
                         }
-                        ui.add_space(10.0);
+                        ui.add_space(8.0);
                         ui.horizontal(|ui| {
-                            let checking = self.auth_phase == AuthPhase::Checking;
-                            let link_button = egui::Button::new(
-                                RichText::new("[ 执行接入 ]").font(cz_mono(14.0)).color(if checking { MUTED } else { BG_DEEP }).strong(),
-                            )
-                            .fill(if checking { PANEL_2 } else { accent() })
-                            .stroke(Stroke::new(1.0, accent()))
-                            .min_size(egui::vec2(160.0, 32.0));
-                            if ui.add_enabled(!checking, link_button).clicked() {
-                                self.begin_auth();
-                            }
+                            ui.label(RichText::new(if checking { "[ 正在校验令牌 ]" } else { "[ 回车 ] 执行" }).font(cz_mono(12.0)).color(if checking { amber() } else { FAINT }));
+                            ui.add_space(12.0);
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                 ui.label(RichText::new(if blink { "●" } else { "○" }).font(cz_mono(12.0)).color(accent_dim()));
+                                ui.add_space(10.0);
+                                ui.label(RichText::new("令牌认证 // 本地执行").font(cz_mono(12.0)).color(FAINT));
                             });
                         });
-                        ui.add_space(9.0);
+                        ui.add_space(7.0);
                         ui.label(RichText::new("没有令牌？登录 cz.cltbbs.com → 成员档案 → 现场终端，生成后只显示一次。").font(cz_mono(12.0)).color(FAINT));
                         ui.add_space(3.0);
                         ui.label(RichText::new("提示：令牌只保存在本机配置，服务端仅保存摘要。").font(cz_mono(12.0)).color(FAINT));
@@ -2367,8 +2367,7 @@ impl CompanionApp {
                         dos_rule(ui, LINE_STRONG);
                         ui.add_space(5.0);
                         ui.horizontal(|ui| {
-                            ui.label(RichText::new("[ 回车 ] 执行").font(cz_mono(12.0)).color(FAINT));
-                            ui.add_space(12.0);
+                            ui.label(RichText::new("本地认证 // 单次校验").font(cz_mono(12.0)).color(FAINT));
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                 ui.label(RichText::new("安全接入 // 令牌认证").font(cz_mono(12.0)).color(FAINT));
                             });
@@ -3894,6 +3893,27 @@ fn dos_rule(ui: &mut egui::Ui, color: Color32) {
     );
     ui.painter().text(rect.left_center(), Align2::LEFT_CENTER, "+", cz_mono(14.0), color);
     ui.painter().text(rect.right_center(), Align2::RIGHT_CENTER, "+", cz_mono(14.0), color);
+}
+
+fn dos_action_button(ui: &mut egui::Ui, label: &str, enabled: bool) -> egui::Response {
+    let size = egui::vec2(126.0, 30.0);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    let accent = if enabled { accent() } else { FAINT };
+    let hovered = enabled && response.hovered();
+    let painter = ui.painter();
+    painter.rect_filled(
+        rect,
+        0.0,
+        if hovered { Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 18) } else { Color32::from_rgb(7, 7, 8) },
+    );
+    painter.rect_stroke(rect, 0.0, Stroke::new(1.0, if enabled { accent_dim() } else { LINE }), egui::StrokeKind::Inside);
+    painter.rect_filled(Rect::from_min_size(rect.min, egui::vec2(2.0, rect.height())), 0.0, accent);
+    painter.text(rect.center(), Align2::CENTER_CENTER, label, cz_mono(13.0), if enabled { accent } else { FAINT });
+    if enabled {
+        response.on_hover_cursor(egui::CursorIcon::PointingHand)
+    } else {
+        response
+    }
 }
 
 fn cz_mono(size: f32) -> FontId { FontId::new(size * font_scale(), FontFamily::Monospace) }
