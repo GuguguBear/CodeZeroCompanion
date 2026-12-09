@@ -2,6 +2,8 @@
 
 面向《星际公民》CODE ZERO 救援网络的 Windows 现场终端。
 
+官网介绍：https://cz.cltbbs.com/companion
+
 [![Windows](https://img.shields.io/badge/platform-Windows%2010%2F11-0078D4)](#系统要求)
 [![Rust](https://img.shields.io/badge/built%20with-Rust%20%2B%20egui-orange)](#从源码构建)
 [![License](https://img.shields.io/badge/license-MIT-white)](#许可证)
