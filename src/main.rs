@@ -388,28 +388,147 @@ fn config_path() -> PathBuf {
     config_dir().join("config.json")
 }
 
-fn load_config() -> Config {
-    if let Ok(text) = fs::read_to_string(config_path()) {
-        if let Ok(mut config) = serde_json::from_str::<Config>(&text) {
-            if config.log_path.is_empty()
-                || (config.auto_detect && !Path::new(&config.log_path).exists())
-            {
-                config.log_path = detect_log_path();
+fn local_config_dir() -> PathBuf {
+    std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .map(|path| path.join("CodeZeroCompanion"))
+        .unwrap_or_else(config_dir)
+}
+
+fn exe_dir() -> Option<PathBuf> {
+    std::env::current_exe().ok().and_then(|path| path.parent().map(Path::to_path_buf))
+}
+
+fn fallback_config_path() -> Option<PathBuf> {
+    exe_dir().map(|dir| dir.join("CodeZeroCompanion.json"))
+}
+
+fn token_paths() -> Vec<PathBuf> {
+    let mut paths = vec![config_dir().join("token.dat"), local_config_dir().join("token.dat")];
+    if let Some(dir) = exe_dir() {
+        paths.push(dir.join("CodeZeroCompanion.token"));
+    }
+    let mut unique = Vec::new();
+    for path in paths {
+        if !unique.contains(&path) { unique.push(path); }
+    }
+    unique
+}
+
+fn load_token_file() -> Option<String> {
+    for path in token_paths() {
+        if let Ok(text) = fs::read_to_string(path) {
+            let token = text.trim();
+            if !token.is_empty() {
+                return Some(token.to_owned());
             }
-            config.font_scale = clamp_font_scale(config.font_scale);
-            return config;
         }
     }
-    Config::default()
+    None
+}
+
+fn save_token_file(token: &str) -> Result<(), String> {
+    let token = token.trim();
+    if token.is_empty() { return Ok(()); }
+    let mut errors = Vec::new();
+    let mut saved = false;
+    for path in token_paths() {
+        let Some(parent) = path.parent() else { continue };
+        if let Err(error) = fs::create_dir_all(parent) {
+            errors.push(format!("{}: {error}", parent.display()));
+            continue;
+        }
+        let tmp = path.with_extension("tmp");
+        if let Err(error) = fs::write(&tmp, token) {
+            errors.push(format!("{}: {error}", path.display()));
+            continue;
+        }
+        if fs::rename(&tmp, &path).is_err() {
+            let _ = fs::copy(&tmp, &path);
+            let _ = fs::remove_file(&tmp);
+        }
+        match fs::read_to_string(&path) {
+            Ok(read_back) if read_back.trim() == token => saved = true,
+            Ok(_) => errors.push(format!("{}: 写入后校验不一致", path.display())),
+            Err(error) => errors.push(format!("{}: {error}", path.display())),
+        }
+    }
+    if saved { Ok(()) } else { Err(errors.join("; ")) }
+}
+
+fn write_text_file(path: &Path, text: &str) -> std::io::Result<()> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let tmp = path.with_extension("tmp");
+    fs::write(&tmp, text)?;
+    match fs::rename(&tmp, path) {
+        Ok(()) => Ok(()),
+        Err(_) => {
+            let result = fs::write(path, text);
+            let _ = fs::remove_file(&tmp);
+            result
+        }
+    }
+}
+
+fn write_config_file(text: &str) -> std::io::Result<()> {
+    match write_text_file(&config_path(), text) {
+        Ok(()) => Ok(()),
+        Err(primary_error) => {
+            if let Some(fallback) = fallback_config_path() {
+                write_text_file(&fallback, text).map_err(|fallback_error| {
+                    std::io::Error::new(primary_error.kind(), format!("{}; fallback: {}", primary_error, fallback_error))
+                })
+            } else {
+                Err(primary_error)
+            }
+        }
+    }
+}
+
+fn load_config() -> Config {
+    let primary = fs::read_to_string(config_path())
+        .ok()
+        .and_then(|text| serde_json::from_str::<Config>(&text).ok());
+    let fallback = fallback_config_path()
+        .and_then(|path| fs::read_to_string(path).ok())
+        .and_then(|text| serde_json::from_str::<Config>(&text).ok());
+    let mut config = match primary {
+        Some(mut config) => {
+            if config.companion_token.trim().is_empty() {
+                if let Some(fallback) = &fallback {
+                    if !fallback.companion_token.trim().is_empty() {
+                        config.companion_token = fallback.companion_token.clone();
+                    }
+                }
+            }
+            config
+        }
+        None => fallback.unwrap_or_else(Config::default),
+    };
+    if config.companion_token.trim().is_empty() {
+        if let Some(token) = load_token_file() {
+            config.companion_token = token;
+        }
+    }
+    if config.log_path.is_empty()
+        || (config.auto_detect && !Path::new(&config.log_path).exists())
+    {
+        config.log_path = detect_log_path();
+    }
+    config.font_scale = clamp_font_scale(config.font_scale);
+    config
 }
 
 fn save_config(config: &Config) {
-    let _ = fs::create_dir_all(config_dir());
     if let Ok(text) = serde_json::to_string_pretty(config) {
-        let _ = fs::write(config_path(), text);
+        let _ = write_config_file(&text);
+    }
+    if !config.companion_token.trim().is_empty() {
+        let _ = save_token_file(&config.companion_token);
     }
 }
-
 fn autostart_legacy_file() -> Option<PathBuf> {
     let appdata = std::env::var_os("APPDATA")?;
     Some(PathBuf::from(appdata)
@@ -1447,6 +1566,7 @@ impl CompanionApp {
         if !has_saved_token {
             app.push_event(EventLevel::Info, "终端就绪 / 等待 令牌");
         } else {
+            app.push_event(EventLevel::Info, "本机令牌已加载 / 自动接入");
             app.begin_auth();
         }
         app.push_event(EventLevel::Info, "终端就绪 / 本地终端已启动");
@@ -1739,6 +1859,11 @@ impl CompanionApp {
             self.auth_error = Some("请输入网站个人档案中生成的 令牌。".to_owned());
             self.failed_at = Some(Instant::now());
             return;
+        }
+        self.config.companion_token = token.clone();
+        save_config(&self.config);
+        if let Err(error) = save_token_file(&token) {
+            self.push_event(EventLevel::Warn, format!("本机令牌写入失败：{error}"));
         }
         self.auth_phase = AuthPhase::Checking;
         self.auth_error = None;
@@ -5987,3 +6112,4 @@ fn main() -> eframe::Result<()> {
     }
     result
 }
+
