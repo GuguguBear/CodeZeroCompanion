@@ -928,12 +928,13 @@ impl CompanionApp {
                         ui.label(RichText::new("没有令牌？登录 cz.cltbbs.com → 成员档案 → 现场终端。").font(cz_mono(12.0)).color(N_FAINT));
                     });
                     ui.add_space(12.0);
-                    let open_rect = ui.allocate_exact_size(egui::vec2(240.0, 34.0), Sense::click());
-                    let open_btn = ui.painter();
-                    open_btn.rect_filled(open_rect.0, 0.0, Color32::from_rgba_unmultiplied(5, 14, 16, 240));
-                    open_btn.rect_stroke(open_rect.0, 0.0, Stroke::new(1.0_f32, n_alpha(N_MINT, 100)), egui::StrokeKind::Inside);
-                    open_btn.text(open_rect.0.center(), Align2::CENTER_CENTER, "打开救援网络  ↗", cz_mono(13.0), N_MINT);
-                    if open_rect.1.clicked() { open_url(SITE_URL); }
+                    let open_response = ui.add_sized(
+                        [240.0, 34.0],
+                        egui::Button::new(RichText::new("打开救援网络  ↗").font(cz_mono(13.0)).color(N_MINT))
+                            .fill(Color32::from_rgba_unmultiplied(5, 14, 16, 240))
+                            .stroke(Stroke::new(1.0_f32, n_alpha(N_MINT, 110))),
+                    ).on_hover_cursor(egui::CursorIcon::PointingHand);
+                    if open_response.clicked() { open_url(SITE_URL); }
                     ui.add_space(18.0);
                     ui.label(RichText::new("TOKEN / LOCAL ENCRYPTED STORE    •    NETWORK / UEE RELAY CH-08").font(cz_mono(12.0)).color(N_FAINT));
                 });

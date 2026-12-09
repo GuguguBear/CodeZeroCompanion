@@ -5796,6 +5796,15 @@ extern "system" {
 fn open_url(url: &str) {
     #[cfg(target_os = "windows")]
     {
+        use std::os::windows::process::CommandExt;
+        // cmd.exe /C start is the most reliable path for shell associations
+        // and also works when ShellExecuteW cannot find a browser handle.
+        let mut command = std::process::Command::new("cmd.exe");
+        command.args(["/C", "start", "", url]);
+        command.creation_flags(0x0800_0000);
+        if command.spawn().is_ok() {
+            return;
+        }
         let operation = wide_string("open");
         let file = wide_string(url);
         let result = unsafe {
@@ -5809,11 +5818,9 @@ fn open_url(url: &str) {
             )
         };
         if result as isize <= 32 {
-            // Fallback without creating a console window.
-            use std::os::windows::process::CommandExt;
             let _ = std::process::Command::new("rundll32.exe")
                 .args(["url.dll,FileProtocolHandler", url])
-                .creation_flags(0x08000000)
+                .creation_flags(0x0800_0000)
                 .spawn();
         }
     }
