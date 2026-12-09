@@ -109,13 +109,23 @@ https://github.com/GuguguBear/CodeZeroCompanion/releases/latest
 
 ## 从源码构建
 
-需要 Rust stable 工具链：
+需要 Rust stable 工具链。在项目根目录执行：
 
-    cargo build --release
+    build.cmd
 
-产物：
+或：
+
+    powershell -ExecutionPolicy Bypass -File .\build.ps1
+
+脚本会构建 release，并把可执行文件复制到项目根目录：
+
+    CodeZeroCompanion.exe
+
+直接运行 cargo build --release 也可以，但 Cargo 默认只写入：
 
     target/release/code-zero-companion.exe
+
+Cargo 没有内置的构建后复制步骤，所以直接 Cargo 构建时项目根目录的 exe 不会自动更新。
 
 项目使用：
 
