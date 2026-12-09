@@ -2705,7 +2705,8 @@ impl CompanionApp {
                         ui.horizontal(|ui| {
                             ui.label(RichText::new(event.at.format("%H:%M:%S").to_string()).font(cz_mono(12.0)).color(FAINT));
                             ui.add_space(8.0);
-                            ui.label(RichText::new(event.level.tag()).font(cz_mono(12.0)).color(event.level.color()));
+                            let event_tone = match event.level { EventLevel::Info => GlowTone::Info, EventLevel::Good => GlowTone::Online, EventLevel::Warn => GlowTone::Warn, EventLevel::Signal => GlowTone::Alert };
+                            backlit_chip(ui, event.level.tag(), event_tone, 12.0);
                             ui.add_space(8.0);
                             ui.add(egui::Label::new(RichText::new(&event.text).font(cz_mono(12.0)).color(INK_SOFT)).wrap());
                         });
@@ -3130,7 +3131,7 @@ impl CompanionApp {
                     ui.add_space(12.0);
                     cz_lamp(ui, self.phase.color(), 4.0);
                     ui.add_space(5.0);
-                    ui.label(RichText::new(self.phase.zh()).font(cz_mono(13.0)).color(self.phase.color()).strong());
+                    backlit_chip(ui, self.phase.zh(), phase_tone(self.phase), 12.0);
                     if font_scale() <= 1.2 {
                         ui.add_space(12.0);
                         ui.label(RichText::new("日志").font(cz_mono(12.0)).color(FAINT));
@@ -3177,7 +3178,7 @@ impl CompanionApp {
                         ui.add_space(5.0);
                         cz_panel(ui, |ui| {
                             cz_data(ui, "来源", self.log_source_label(), amber());
-                            cz_data(ui, "状态", self.log_status.clone(), if self.log_status.starts_with("在线") { accent() } else { MUTED });
+                            cz_data_chip(ui, "状态", &self.log_status, if self.log_status.starts_with("在线") { GlowTone::Online } else { GlowTone::Warn });
                             if font_scale() <= 1.2 {
                                 ui.add_space(5.0);
                                 ui.label(RichText::new(shorten_path(&self.config.log_path)).font(cz_mono(12.0)).color(FAINT));
@@ -3252,7 +3253,8 @@ impl CompanionApp {
                         .cloned()
                         .unwrap_or_default();
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new(format!("{:02} 条待响应", open.len())).font(cz_mono(12.0)).color(if open.is_empty() { MUTED } else { amber() }));
+                        let count_tone = if open.is_empty() { GlowTone::Neutral } else if open.iter().any(|beacon| beacon.get("severity").and_then(|value| value.as_str()) == Some("critical")) { GlowTone::Alert } else if open.iter().any(|beacon| beacon.get("severity").and_then(|value| value.as_str()) == Some("urgent")) { GlowTone::Warn } else { GlowTone::Info };
+                        backlit_chip(ui, &format!("{:02} 条待响应", open.len()), count_tone, 12.0);
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             if cz_micro_button(ui, "+ 发布求援", accent()).clicked() {
                                 self.action_error = None;
@@ -3262,7 +3264,7 @@ impl CompanionApp {
                     });
                     ui.add_space(4.0);
                     if open.is_empty() {
-                        ui.label(RichText::new("暂无求援 / 全域静默").font(cz_mono(12.0)).color(FAINT));
+                        backlit_chip(ui, "暂无求援 / 全域静默", GlowTone::Neutral, 12.0);
                     } else {
                         for beacon in open.iter().take(2) {
                             let id = beacon.get("id").and_then(|value| value.as_str()).unwrap_or("").to_owned();
@@ -3380,8 +3382,8 @@ impl CompanionApp {
                         .unwrap_or(0);
                     cz_panel(ui, |ui| {
                         let link_state = if self.sse_connected { "实时 / 在线" } else { "轮询 / 降级" };
-                        cz_data(ui, "链路", link_state.to_owned(), if self.sse_connected { accent() } else { amber() });
-                        cz_data(ui, "队列", format!("{:02} 条求援", open_count), amber());
+                        cz_data_chip(ui, "链路", link_state, if self.sse_connected { GlowTone::Online } else { GlowTone::Warn });
+                        cz_data_chip(ui, "队列", &format!("{:02} 条求援", open_count), if open_count > 0 { GlowTone::Warn } else { GlowTone::Neutral });
                     });
                     ui.add_space(10.0);
                     ui.horizontal(|ui| {
@@ -3565,7 +3567,7 @@ impl CompanionApp {
                 });
             });
             ui.add_space(5.0);
-            ui.label(RichText::new(self.phase.zh()).font(cz_display(27.0)).color(self.phase.color()).strong());
+            backlit_chip(ui, self.phase.zh(), phase_tone(self.phase), 25.0);
             ui.add_space(3.0);
             if ui.ctx().screen_rect().height() >= 620.0 && font_scale() <= 1.2 {
             ui.label(RichText::new(match self.phase {
@@ -3583,7 +3585,7 @@ impl CompanionApp {
             paint_ecg(ui, 48.0, ecg_color, time);
             ui.add_space(6.0);
             ui.horizontal(|ui| {
-                ui.label(RichText::new("需要人工确认").font(cz_mono(12.0)).color(amber()));
+                backlit_chip(ui, "需要人工确认", GlowTone::Warn, 12.0);
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.label(RichText::new("无自动发布").font(cz_mono(12.0)).color(FAINT));
                 });
@@ -3654,7 +3656,8 @@ impl CompanionApp {
                         ui.horizontal(|ui| {
                             ui.label(RichText::new(event.at.format("%H:%M:%S").to_string()).font(cz_mono(12.0)).color(FAINT));
                             ui.add_space(7.0);
-                            ui.label(RichText::new(event.level.tag()).font(cz_mono(12.0)).color(event.level.color()));
+                            let event_tone = match event.level { EventLevel::Info => GlowTone::Info, EventLevel::Good => GlowTone::Online, EventLevel::Warn => GlowTone::Warn, EventLevel::Signal => GlowTone::Alert };
+                            backlit_chip(ui, event.level.tag(), event_tone, 12.0);
                             ui.add_space(7.0);
                             ui.label(RichText::new(&event.text).font(cz_mono(12.0)).color(INK_SOFT));
                         });
@@ -3833,6 +3836,106 @@ fn cz_data(ui: &mut egui::Ui, label: &str, value: impl Into<String>, color: Colo
         ui.label(RichText::new(label).font(cz_mono(12.0)).color(FAINT));
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             ui.add(egui::Label::new(RichText::new(value).font(cz_mono(12.0)).color(color)).truncate());
+        });
+    });
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum GlowTone {
+    Neutral,
+    Online,
+    Info,
+    Warn,
+    Alert,
+}
+
+impl GlowTone {
+    fn color(self) -> Color32 {
+        match self {
+            GlowTone::Neutral => Color32::from_rgb(158, 158, 160),
+            GlowTone::Online => Color32::from_rgb(82, 242, 185),
+            GlowTone::Info => Color32::from_rgb(117, 207, 237),
+            GlowTone::Warn => Color32::from_rgb(255, 193, 92),
+            GlowTone::Alert => Color32::from_rgb(255, 86, 72),
+        }
+    }
+
+    fn period(self) -> f32 {
+        match self {
+            GlowTone::Neutral => 3.2,
+            GlowTone::Online => 1.6,
+            GlowTone::Info => 2.1,
+            GlowTone::Warn => 1.05,
+            GlowTone::Alert => 0.62,
+        }
+    }
+
+    fn seed(self) -> f32 {
+        match self {
+            GlowTone::Neutral => 0.4,
+            GlowTone::Online => 1.7,
+            GlowTone::Info => 3.1,
+            GlowTone::Warn => 2.4,
+            GlowTone::Alert => 0.9,
+        }
+    }
+}
+
+fn phase_tone(phase: Phase) -> GlowTone {
+    match phase {
+        Phase::Standby => GlowTone::Neutral,
+        Phase::Linked => GlowTone::Online,
+        Phase::Downed => GlowTone::Alert,
+        Phase::Safe => GlowTone::Online,
+        Phase::Suppressed => GlowTone::Warn,
+        Phase::Dead => GlowTone::Alert,
+    }
+}
+
+fn backlit_chip(ui: &mut egui::Ui, text: &str, tone: GlowTone, size: f32) -> egui::Response {
+    let color = tone.color();
+    let font = cz_mono(size);
+    let galley = ui.fonts(|fonts| fonts.layout_no_wrap(text.to_owned(), font.clone(), INK));
+    let pad = egui::vec2(8.0, 3.0);
+    let desired = galley.size() + pad * 2.0;
+    let (rect, response) = ui.allocate_exact_size(desired, Sense::hover());
+    let time = ui.input(|input| input.time) as f32;
+    let pulse = ((time / tone.period() + tone.seed()) * std::f32::consts::TAU).sin() * 0.5 + 0.5;
+    let painter = ui.painter();
+    painter.rect_filled(
+        rect,
+        0.0,
+        Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), (18.0 + pulse * 24.0) as u8),
+    );
+    painter.rect_stroke(
+        rect,
+        0.0,
+        Stroke::new(1.0, Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), (105.0 + pulse * 110.0) as u8)),
+        egui::StrokeKind::Inside,
+    );
+    // A narrow scan band keeps the label alive without becoming a strobe.
+    let scan_x = rect.left() + ((time * 28.0 + tone.seed() * 19.0) % (rect.width() + 24.0)) - 12.0;
+    let band = Rect::from_min_max(
+        egui::pos2(scan_x.max(rect.left() + 1.0), rect.top() + 2.0),
+        egui::pos2((scan_x + 13.0).min(rect.right() - 1.0), rect.bottom() - 2.0),
+    );
+    painter.rect_filled(band, 0.0, Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), (10.0 + pulse * 14.0) as u8));
+    let text_pos = rect.center() - galley.size() / 2.0;
+    let glow_galley = ui.fonts(|fonts| {
+        fonts.layout_no_wrap(text.to_owned(), font.clone(), Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), (24.0 + pulse * 42.0) as u8))
+    });
+    for (dx, dy) in [(-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0)] {
+        painter.galley(text_pos + egui::vec2(dx, dy), glow_galley.clone(), color);
+    }
+    painter.galley(text_pos, galley, INK);
+    response
+}
+
+fn cz_data_chip(ui: &mut egui::Ui, label: &str, value: &str, tone: GlowTone) {
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(label).font(cz_mono(12.0)).color(FAINT));
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            backlit_chip(ui, value, tone, 12.0);
         });
     });
 }
