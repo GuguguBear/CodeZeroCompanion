@@ -2355,9 +2355,6 @@ impl CompanionApp {
                             if ui.add_enabled(!checking, link_button).clicked() {
                                 self.begin_auth();
                             }
-                            if cz_micro_button(ui, "[ 打开网站 ]", MUTED).clicked() {
-                                open_url(SITE_URL);
-                            }
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                 ui.label(RichText::new(if blink { "●" } else { "○" }).font(cz_mono(12.0)).color(accent_dim()));
                             });
@@ -2372,7 +2369,6 @@ impl CompanionApp {
                         ui.horizontal(|ui| {
                             ui.label(RichText::new("[ 回车 ] 执行").font(cz_mono(12.0)).color(FAINT));
                             ui.add_space(12.0);
-                            ui.label(RichText::new("[ 点击 ] 打开网站").font(cz_mono(12.0)).color(FAINT));
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                 ui.label(RichText::new("安全接入 // 令牌认证").font(cz_mono(12.0)).color(FAINT));
                             });
