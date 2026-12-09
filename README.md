@@ -23,6 +23,7 @@ CodeZeroCompanion 是 CODE ZERO 网站的信标网络桌面客户端。
 - 接受医疗信标、发布医疗求援、完成确认、双向评价、例外交接、关闭信标
 - 本地事件日志、提示音、系统托盘、开机自启、窗口位置记忆
 - 终端式状态背光：在线、警告、危急、信息使用不同颜色与不同闪烁频率
+- 扁平三栏终端布局、链路诊断、底部审计命令行
 - 开机自启使用当前用户注册表 Run 项，不需要管理员权限
 - 兼容新的行动网络字段：医疗、战争、佣兵、求援、组队
 
@@ -68,9 +69,9 @@ CodeZeroCompanion 是 CODE ZERO 网站的信标网络桌面客户端。
 
 ## 截图
 
-| 状态背光控制台 | 现场简报 |
+| 扁平现场终端 | 现场简报 |
 |---|---|
-| ![状态背光控制台](screenshots/preview-glow.png) | ![现场简报](screenshots/preview-brief.png) |
+| ![扁平现场终端](screenshots/preview-flat.png) | ![现场简报](screenshots/preview-brief.png) |
 
 | 简洁黑白主题 | 认证成功 |
 |---|---|

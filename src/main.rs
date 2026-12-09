@@ -3217,338 +3217,281 @@ impl CompanionApp {
 
     fn status_bar(&mut self, ctx: &egui::Context) {
         egui::TopBottomPanel::top("cz_status_bar")
-            .exact_height(49.0)
-            .frame(egui::Frame::none().fill(BG))
+            .exact_height(32.0)
+            .frame(egui::Frame::none().fill(BG_DEEP))
             .show(ctx, |ui| {
                 let rect = ui.max_rect();
                 ui.painter().line_segment(
                     [egui::pos2(rect.left(), rect.bottom()), egui::pos2(rect.right(), rect.bottom())],
-                    Stroke::new(1.0, LINE),
+                    Stroke::new(1.0, LINE_STRONG),
                 );
-                cz_hazard(ui.painter(), Rect::from_min_max(egui::pos2(rect.left(), rect.bottom() - 2.0), egui::pos2(rect.right(), rect.bottom())));
-                ui.add_space(5.0);
-                ui.horizontal(|ui| {
-                    ui.add_space(12.0);
-                    ui.label(RichText::new("C:\\CZ\\COMPANION>").font(cz_mono(12.0)).color(accent_dim()));
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                     ui.add_space(10.0);
-                    ui.label(RichText::new("状态 -- 监听").font(cz_mono(12.0)).color(FAINT));
+                    ui.label(RichText::new("CZ://").font(cz_mono(12.0)).color(accent_dim()));
+                    ui.add_space(6.0);
+                    backlit_chip(ui, self.phase.zh(), phase_tone(self.phase), 12.0);
+                    ui.add_space(9.0);
+                    ui.label(RichText::new("日志").font(cz_mono(12.0)).color(FAINT));
+                    ui.label(
+                        RichText::new(if self.log_status.starts_with("在线") { "在线" } else { "等待" })
+                            .font(cz_mono(12.0))
+                            .color(if self.log_status.starts_with("在线") { accent() } else { amber() }),
+                    );
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.add_space(10.0);
+                        ui.label(RichText::new(Local::now().format("%H:%M:%S").to_string()).font(cz_mono(12.0)).color(MUTED));
                         ui.add_space(12.0);
                         ui.label(
-                            RichText::new(Local::now().format("%H:%M:%S / %Y-%m-%d").to_string())
+                            RichText::new(if self.sse_connected { "链路 / 实时" } else { "链路 / 降级" })
                                 .font(cz_mono(12.0))
-                                .color(MUTED),
+                                .color(if self.sse_connected { accent() } else { amber() }),
                         );
-                    });
-                });
-                ui.add_space(3.0);
-                ui.horizontal(|ui| {
-                    ui.add_space(12.0);
-                    cz_lamp(ui, self.phase.color(), 4.0);
-                    ui.add_space(5.0);
-                    backlit_chip(ui, self.phase.zh(), phase_tone(self.phase), 12.0);
-                    if font_scale() <= 1.2 {
-                        ui.add_space(12.0);
-                        ui.label(RichText::new("日志").font(cz_mono(12.0)).color(FAINT));
-                        ui.label(RichText::new(if self.log_status.starts_with("在线") { "在线" } else { "等待" }).font(cz_mono(12.0)).color(if self.log_status.starts_with("在线") { accent() } else { MUTED }));
-                    }
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.add_space(12.0);
-                        ui.label(RichText::new(format!("链路 // {}", self.user_name())).font(cz_mono(12.0)).color(accent()));
-                        if ui.ctx().screen_rect().width() > 980.0 {
-                            ui.add_space(9.0);
-                            if cz_micro_button(ui, if self.sound_enabled { "音效 开" } else { "音效 关" }, if self.sound_enabled { accent() } else { FAINT }).clicked() {
-                                self.toggle_sound();
-                            }
+                        ui.add_space(10.0);
+                        if flat_button(ui, if self.sound_enabled { "音效 开" } else { "音效 关" }, if self.sound_enabled { MUTED } else { FAINT }).clicked() {
+                            self.toggle_sound();
                         }
-                        if font_scale() <= 1.2 {
-                            ui.add_space(10.0);
-                            ui.label(RichText::new(format!("字号 {}%", self.font_percent())).font(cz_mono(12.0)).color(FAINT));
-                        }
+                        ui.add_space(10.0);
+                        ui.label(RichText::new("操作员").font(cz_mono(12.0)).color(FAINT));
+                        ui.label(RichText::new(self.user_name()).font(cz_mono(12.0)).color(INK_SOFT));
                     });
                 });
             });
     }
+
 
     fn left_rail(&mut self, ctx: &egui::Context) {
         egui::SidePanel::left("cz_left_rail")
-            .exact_width(self.rail_width(ctx, 250.0))
+            .exact_width(self.rail_width(ctx, 224.0))
             .resizable(false)
-            .frame(egui::Frame::none().fill(rail_fill()))
+            .frame(egui::Frame::none().fill(rail_fill()).stroke(Stroke::new(1.0, LINE)).inner_margin(egui::Margin::symmetric(8, 0)))
             .show(ctx, |ui| {
-                let compact = ui.available_height() < 640.0 || font_scale() > 1.2;
-                {
-                        ui.add_space(10.0);
-                        cz_section(ui, "01", "操作员", "身份");
-                        ui.add_space(5.0);
-                        cz_panel(ui, |ui| {
-                            cz_data(ui, "玩家", self.player.clone().unwrap_or_else(|| "扫描中".to_owned()), accent());
-                            cz_data(ui, "RSI", self.player.clone().unwrap_or_else(|| "—".to_owned()), INK_SOFT);
-                            cz_data(ui, "游戏 ID", self.player_geid.clone().map(|v| if v.len() > 8 { format!("…{}", &v[v.len() - 8..]) } else { v }).unwrap_or_else(|| "—".to_owned()), MUTED);
-                            let mode = if self.linked && !self.api.token.is_empty() { ("在线 / 手动", accent()) } else { ("本地 / 离线", amber()) };
-                            cz_data(ui, "模式", mode.0.to_owned(), mode.1);
-                        });
-                        ui.add_space(10.0);
-                        cz_section(ui, "02", "游戏链路", "只读");
-                        ui.add_space(5.0);
-                        cz_panel(ui, |ui| {
-                            cz_data(ui, "来源", self.log_source_label(), amber());
-                            cz_data_chip(ui, "状态", &self.log_status, if self.log_status.starts_with("在线") { GlowTone::Online } else { GlowTone::Warn });
-                            if font_scale() <= 1.2 {
-                                ui.add_space(5.0);
-                                ui.label(RichText::new(shorten_path(&self.config.log_path)).font(cz_mono(12.0)).color(FAINT));
-                            }
-                            ui.add_space(5.0);
-                            let response = ui.add(
-                                egui::TextEdit::singleline(&mut self.path_edit)
-                                    .desired_width(f32::INFINITY)
-                                    .font(cz_mono(12.0)),
-                            );
-                            if response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                                self.set_path(self.path_edit.clone());
-                            }
-                            ui.add_space(5.0);
-                            ui.horizontal(|ui| {
-                                if cz_micro_button(ui, "自动检测", accent()).clicked() {
-                                    let detected = detect_log_path();
-                                    self.set_path(detected);
-                                }
-                                if cz_micro_button(ui, "重新连接", amber()).clicked() {
-                                    self.reconnect();
-                                }
-                            });
-                        });
-                        ui.add_space(10.0);
-                        cz_section(ui, "03", "快捷键矩阵", "全局");
-                        ui.add_space(5.0);
-                        cz_panel(ui, |ui| {
-                            cz_hotkey(ui, &self.hotkeys.down_label, "倒地", danger());
-                            cz_hotkey(ui, &self.hotkeys.safe_label, "恢复", accent());
-                            cz_hotkey(ui, &self.hotkeys.suppress_label, "抑制", amber());
-                            if let Some(error) = &self.hotkeys.error {
-                                ui.add_space(4.0);
-                                ui.label(RichText::new(error).font(cz_mono(12.0)).color(SIGNAL));
-                            }
-                        });
-                        ui.add_space(10.0);
-                        if !compact {
-                        cz_section(ui, "04", "设备", "配对");
-                        ui.add_space(5.0);
-                        cz_panel(ui, |ui| {
-                            cz_data(ui, "账号", self.user_name(), accent());
-                            cz_data(ui, "设备", "已连接 / 令牌", accent());
-                            cz_data(ui, "接口", "cz.cltbbs.com", MUTED);
-                            ui.add_space(5.0);
-                            if cz_micro_button(ui, "打开 cz.cltbbs.com", accent()).clicked() {
-                                open_url(SITE_URL);
-                            }
-                        });
-                        ui.add_space(12.0);
-                        ui.label(RichText::new("A:\\CZ\\已连接 // 读写").font(cz_mono(12.0)).color(FAINT));
-                        }
-                        ui.add_space(10.0);
+                ui.spacing_mut().item_spacing = egui::vec2(5.0, 2.0);
+                let compact = ui.available_height() < 650.0 || font_scale() > 1.2;
+                ui.add_space(7.0);
+                cz_section(ui, "01", "操作员", "身份");
+                ui.add_space(2.0);
+                cz_data(ui, "玩家", self.player.clone().unwrap_or_else(|| "扫描中".to_owned()), accent());
+                cz_data(ui, "RSI", self.player.clone().unwrap_or_else(|| "—".to_owned()), INK_SOFT);
+                cz_data(ui, "游戏 ID", self.player_geid.clone().map(|v| if v.len() > 8 { format!("…{}", &v[v.len() - 8..]) } else { v }).unwrap_or_else(|| "—".to_owned()), MUTED);
+                let mode = if self.linked && !self.api.token.is_empty() { ("在线 / 手动", accent()) } else { ("本地 / 离线", amber()) };
+                cz_data(ui, "模式", mode.0.to_owned(), mode.1);
+                ui.add_space(7.0);
+                cz_section(ui, "02", "游戏链路", "只读");
+                ui.add_space(2.0);
+                cz_data(ui, "来源", self.log_source_label(), amber());
+                cz_data_chip(ui, "日志", &self.log_status, if self.log_status.starts_with("在线") { GlowTone::Online } else { GlowTone::Warn });
+                if font_scale() <= 1.2 {
+                    let path = shorten_path(&self.config.log_path);
+                    ui.add(egui::Label::new(RichText::new(path).font(cz_mono(12.0)).color(FAINT)).truncate());
                 }
+                let response = ui.add(
+                    egui::TextEdit::singleline(&mut self.path_edit)
+                        .desired_width(f32::INFINITY)
+                        .font(cz_mono(12.0)),
+                );
+                if response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                    self.set_path(self.path_edit.clone());
+                }
+                ui.horizontal(|ui| {
+                    if cz_micro_button(ui, "检测", accent()).clicked() {
+                        let detected = detect_log_path();
+                        self.set_path(detected);
+                    }
+                    if cz_micro_button(ui, "重连", amber()).clicked() {
+                        self.reconnect();
+                    }
+                });
+                ui.add_space(7.0);
+                cz_section(ui, "03", "快捷键", "全局");
+                ui.add_space(2.0);
+                cz_hotkey(ui, &self.hotkeys.down_label, "倒地", danger());
+                cz_hotkey(ui, &self.hotkeys.safe_label, "恢复", accent());
+                cz_hotkey(ui, &self.hotkeys.suppress_label, "抑制", amber());
+                if let Some(error) = &self.hotkeys.error {
+                    ui.label(RichText::new(error).font(cz_mono(12.0)).color(SIGNAL));
+                }
+                if !compact {
+                    let dock = ui.available_height() - 112.0;
+                    if dock > 0.0 { ui.add_space(dock); }
+                    cz_section(ui, "04", "设备", "配对");
+                    ui.add_space(2.0);
+                    cz_data(ui, "账号", self.user_name(), accent());
+                    cz_data(ui, "设备", "已连接 / 令牌", accent());
+                    cz_data(ui, "接口", "cz.cltbbs.com", MUTED);
+                    ui.add_space(2.0);
+                    if flat_button(ui, "[ 打开网站 ]", accent()).clicked() {
+                        open_url(SITE_URL);
+                    }
+                }
+                ui.add_space(7.0);
             });
     }
+
 
     fn right_rail(&mut self, ctx: &egui::Context) {
         egui::SidePanel::right("cz_right_rail")
-            .exact_width(self.rail_width(ctx, 250.0))
+            .exact_width(self.rail_width(ctx, 246.0))
             .resizable(false)
-            .frame(egui::Frame::none().fill(rail_fill()))
+            .frame(egui::Frame::none().fill(rail_fill()).inner_margin(egui::Margin::symmetric(8, 0)))
             .show(ctx, |ui| {
-                let compact = ui.available_height() < 640.0 || font_scale() > 1.2;
-                ui.add_space(10.0);
+                ui.spacing_mut().item_spacing = egui::vec2(5.0, 2.0);
+                ui.set_max_width((ui.available_width() - 16.0).max(120.0));
+                ui.add_space(7.0);
                 cz_section(ui, "05", "实时求援", "中继");
-                ui.add_space(4.0);
-                cz_panel(ui, |ui| {
-                    let open = self.dashboard.as_ref()
-                        .and_then(|value| value.get("openBeacons"))
-                        .and_then(|value| value.as_array())
-                        .cloned()
-                        .unwrap_or_default();
-                    ui.horizontal(|ui| {
-                        let count_tone = if open.is_empty() { GlowTone::Neutral } else if open.iter().any(|beacon| beacon.get("severity").and_then(|value| value.as_str()) == Some("critical")) { GlowTone::Alert } else if open.iter().any(|beacon| beacon.get("severity").and_then(|value| value.as_str()) == Some("urgent")) { GlowTone::Warn } else { GlowTone::Info };
-                        backlit_chip(ui, &format!("{:02} 条待响应", open.len()), count_tone, 12.0);
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if cz_micro_button(ui, "+ 发布求援", accent()).clicked() {
-                                self.action_error = None;
-                                self.show_request = true;
-                            }
-                        });
-                    });
-                    ui.add_space(4.0);
-                    if open.is_empty() {
-                        backlit_chip(ui, "暂无求援 / 全域静默", GlowTone::Neutral, 12.0);
-                    } else {
-                        for beacon in open.iter().take(2) {
-                            let id = beacon.get("id").and_then(|value| value.as_str()).unwrap_or("").to_owned();
-                            let code = beacon.get("code").and_then(|value| value.as_str()).unwrap_or("SIGNAL");
-                            let title = beacon.get("title").and_then(|value| value.as_str()).unwrap_or("医疗请求");
-                            let location = beacon.get("location").and_then(|value| value.as_str()).unwrap_or("未标定");
-                            let severity = beacon.get("severity").and_then(|value| value.as_str()).unwrap_or("urgent");
-                            let kind = beacon.get("kind").and_then(|value| value.as_str()).unwrap_or("medical");
-                            let kind_label = beacon.get("kindLabel").and_then(|value| value.as_str()).unwrap_or("医疗救援");
-                            let color = if severity == "critical" { danger() } else if severity == "urgent" { amber() } else { accent() };
-                            let role = self.user_role();
-                            let my_id = self.dashboard.as_ref().and_then(|value| value.get("user")).and_then(|value| value.get("id")).and_then(|value| value.as_str()).unwrap_or("");
-                            let requester_id = beacon.get("requester").and_then(|value| value.get("id")).and_then(|value| value.as_str()).unwrap_or("");
-                            let is_own = !my_id.is_empty() && my_id == requester_id;
-                            let can_accept = (role == "rescuer" || role == "admin") && !is_own;
-                            ui.add_space(2.0);
-                            ui.horizontal(|ui| {
-                                ui.label(RichText::new(code).font(cz_mono(12.0)).color(color).strong());
-                                ui.label(RichText::new(severity_label_zh(severity)).font(cz_mono(12.0)).color(FAINT));
-                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                    if can_accept {
-                                        if ui.add_enabled(!self.action_busy, egui::Button::new(RichText::new("接受").font(cz_mono(12.0)).color(accent())).fill(PANEL_2).stroke(Stroke::new(1.0, LINE_STRONG))).clicked() {
-                                            self.accept_beacon(id.clone());
-                                        }
-                                    } else if is_own {
-                                        ui.label(RichText::new("我的求援").font(cz_mono(12.0)).color(amber()));
-                                    } else {
-                                        ui.label(RichText::new("只读").font(cz_mono(12.0)).color(FAINT));
-                                    }
-                                });
-                            });
-                            let brief_text = if kind == "medical" { format!("{title} / {location}") } else { format!("{kind_label} · {title} / {location}") };
-                            let brief = ui.add(egui::Label::new(RichText::new(brief_text).font(cz_mono(12.0)).color(MUTED)).sense(Sense::click())).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("打开行动简报");
-                            if brief.clicked() {
-                                self.brief_target = Some(beacon.clone());
-                            }
-                        }
-                    }
-                    if let Some(own) = self.dashboard.as_ref().and_then(|value| value.get("myRequest")).filter(|value| !value.is_null()) {
-                        let code = own.get("code").and_then(|value| value.as_str()).unwrap_or("求援");
-                        let status = own.get("status").and_then(|value| value.as_str()).unwrap_or("open");
-                        ui.add_space(4.0);
-                        ui.label(RichText::new(format!("我的 / {code} / {}", status_label_zh(status))).font(cz_mono(12.0)).color(amber()));
-                    } else if let Some(mission) = self.dashboard.as_ref().and_then(|value| value.get("myMission")).filter(|value| !value.is_null()) {
-                        let code = mission.get("code").and_then(|value| value.as_str()).unwrap_or("任务");
-                        ui.add_space(4.0);
-                        ui.label(RichText::new(format!("进行中 / {code} / 响应中")).font(cz_mono(12.0)).color(accent()));
-                    }
-                });
-                ui.add_space(9.0);
-                if !compact {
-                cz_section(ui, "06", "救援流程", "标准程序");
-                ui.add_space(4.0);
-                cz_panel(ui, |ui| {
-                    let step = match self.phase {
-                        Phase::Standby => 0,
-                        Phase::Linked => 1,
-                        Phase::Downed => 2,
-                        Phase::Safe | Phase::Suppressed | Phase::Dead => 3,
-                    };
-                    cz_step(ui, "01", "检测", "游戏日志 / 自动", step > 0, step == 0, MUTED);
-                    cz_step(ui, "02", "确认", "快捷键 / 人工", step > 1, step == 1, danger());
-                    cz_step(ui, "03", "中继", "网络 / 信标", step > 2, step == 2, amber());
-                });
-                }
-                ui.add_space(10.0);
-                cz_section(ui, "07", "设置 / 主题", "界面");
-                ui.add_space(4.0);
-                cz_panel(ui, |ui| {
-                    ui.label(RichText::new("字体大小").font(cz_mono(12.0)).color(MUTED));
-                    ui.add_space(3.0);
-                    ui.horizontal(|ui| {
-                        if cz_micro_button(ui, "-", MUTED).clicked() {
-                            self.adjust_font_scale(-0.05, ctx);
-                        }
-                        ui.label(RichText::new(format!("{}%", self.font_percent())).font(cz_mono(15.0)).color(accent()).strong());
-                        if cz_micro_button(ui, "+", accent()).clicked() {
-                            self.adjust_font_scale(0.05, ctx);
-                        }
-                        ui.add_space(5.0);
-                        if cz_micro_button(ui, "网站", MUTED).clicked() {
-                            open_url(SITE_URL);
-                        }
-                    });
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new("12–125% / 快捷键 +/-").font(cz_mono(12.0)).color(FAINT));
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            let (label, color) = if self.config.auto_start { ("开机自启 开启", accent()) } else { ("开机自启 关闭", FAINT) };
-                            if cz_micro_button(ui, label, color).clicked() {
-                                self.toggle_autostart();
-                            }
-                        });
-                    });
-                    ui.add_space(5.0);
-                    ui.label(RichText::new("主题配色").font(cz_mono(12.0)).color(MUTED));
-                    ui.add_space(3.0);
-                    ui.horizontal_wrapped(|ui| {
-                        for kind in [ThemeKind::AcidGreen, ThemeKind::AcidOrange, ThemeKind::Amber, ThemeKind::Ice, ThemeKind::Minimal] {
-                            let selected = self.theme == kind;
-                            let label = kind.short();
-                            if cz_micro_button(ui, label, if selected { accent() } else { FAINT }).clicked() {
-                                self.change_theme(kind, ctx);
-                            }
-                        }
-                    });
-                });
-                if !compact {
-                    ui.add_space(10.0);
-                    cz_section(ui, "08", "系统健康", "链路");
-                    ui.add_space(4.0);
-                    let open_count = self.dashboard.as_ref()
-                        .and_then(|value| value.get("openBeacons"))
-                        .and_then(|value| value.as_array())
-                        .map(|rows| rows.len())
-                        .unwrap_or(0);
-                    cz_panel(ui, |ui| {
-                        let link_state = if self.sse_connected { "实时 / 在线" } else { "轮询 / 降级" };
-                        cz_data_chip(ui, "链路", link_state, if self.sse_connected { GlowTone::Online } else { GlowTone::Warn });
-                        cz_data_chip(ui, "队列", &format!("{:02} 条求援", open_count), if open_count > 0 { GlowTone::Warn } else { GlowTone::Neutral });
-                    });
-                    ui.add_space(10.0);
-                    ui.horizontal(|ui| {
+                let open = self.dashboard.as_ref()
+                    .and_then(|value| value.get("openBeacons"))
+                    .and_then(|value| value.as_array())
+                    .cloned()
+                    .unwrap_or_default();
+                ui.add_space(2.0);
+                ui.horizontal(|ui| {
+                    let count_tone = if open.is_empty() { GlowTone::Neutral } else if open.iter().any(|beacon| beacon.get("severity").and_then(|value| value.as_str()) == Some("critical")) { GlowTone::Alert } else if open.iter().any(|beacon| beacon.get("severity").and_then(|value| value.as_str()) == Some("urgent")) { GlowTone::Warn } else { GlowTone::Info };
+                    backlit_chip(ui, &format!("{:02} / 待响应", open.len()), count_tone, 12.0);
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         ui.add_space(8.0);
-                        ui.label(RichText::new("A:\\CZ\\配对 // 只读").font(cz_mono(12.0)).color(FAINT));
+                        if flat_button(ui, "+", accent()).on_hover_text("发布求援").clicked() {
+                            self.action_error = None;
+                            self.show_request = true;
+                        }
                     });
+                });
+                if open.is_empty() {
+                    ui.add_space(2.0);
+                    ui.label(RichText::new("暂无求援 / 全域静默").font(cz_mono(12.0)).color(FAINT));
+                } else {
+                    for beacon in open.iter().take(3) {
+                        let id = beacon.get("id").and_then(|value| value.as_str()).unwrap_or("").to_owned();
+                        let code = beacon.get("code").and_then(|value| value.as_str()).unwrap_or("SIGNAL");
+                        let title = beacon.get("title").and_then(|value| value.as_str()).unwrap_or("医疗请求");
+                        let location = beacon.get("location").and_then(|value| value.as_str()).unwrap_or("未标定");
+                        let severity = beacon.get("severity").and_then(|value| value.as_str()).unwrap_or("urgent");
+                        let kind = beacon.get("kind").and_then(|value| value.as_str()).unwrap_or("medical");
+                        let kind_label = beacon.get("kindLabel").and_then(|value| value.as_str()).unwrap_or("医疗救援");
+                        let color = if severity == "critical" { danger() } else if severity == "urgent" { amber() } else { accent() };
+                        let role = self.user_role();
+                        let my_id = self.dashboard.as_ref().and_then(|value| value.get("user")).and_then(|value| value.get("id")).and_then(|value| value.as_str()).unwrap_or("");
+                        let requester_id = beacon.get("requester").and_then(|value| value.get("id")).and_then(|value| value.as_str()).unwrap_or("");
+                        let is_own = !my_id.is_empty() && my_id == requester_id;
+                        let can_accept = (role == "rescuer" || role == "admin") && !is_own;
+                        let mut accept = false;
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new(code).font(cz_mono(12.0)).color(color).strong());
+                            ui.label(RichText::new(severity_label_zh(severity)).font(cz_mono(12.0)).color(FAINT));
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                ui.add_space(8.0);
+                                if can_accept {
+                                    if flat_button(ui, "+", accent()).on_hover_text("接受该求援").clicked() {
+                                        accept = true;
+                                    }
+                                } else if is_own {
+                                    ui.label(RichText::new("我的").font(cz_mono(12.0)).color(amber()));
+                                } else {
+                                    ui.label(RichText::new("RO").font(cz_mono(12.0)).color(FAINT));
+                                }
+                            });
+                        });
+                        if accept {
+                            self.accept_beacon(id.clone());
+                        }
+                        let brief_text = if kind == "medical" { format!("{title} / {location}") } else { format!("{kind_label} · {title} / {location}") };
+                        let brief = ui.add(egui::Label::new(RichText::new(brief_text).font(cz_mono(12.0)).color(MUTED)).truncate().sense(Sense::click())).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("打开行动简报");
+                        if brief.clicked() {
+                            self.brief_target = Some(beacon.clone());
+                        }
+                        ui.add_space(1.0);
+                    }
                 }
-                ui.add_space(10.0);
+                if let Some(own) = self.dashboard.as_ref().and_then(|value| value.get("myRequest")).filter(|value| !value.is_null()) {
+                    let code = own.get("code").and_then(|value| value.as_str()).unwrap_or("求援");
+                    let status = own.get("status").and_then(|value| value.as_str()).unwrap_or("open");
+                    ui.label(RichText::new(format!("我的 / {code} / {}", status_label_zh(status))).font(cz_mono(12.0)).color(amber()));
+                } else if let Some(mission) = self.dashboard.as_ref().and_then(|value| value.get("myMission")).filter(|value| !value.is_null()) {
+                    let code = mission.get("code").and_then(|value| value.as_str()).unwrap_or("任务");
+                    ui.label(RichText::new(format!("进行中 / {code} / 响应中")).font(cz_mono(12.0)).color(accent()));
+                }
+                let dock = ui.available_height() - 104.0;
+                if dock > 0.0 { ui.add_space(dock); }
+                cz_section(ui, "07", "设置", "本地");
+                ui.add_space(2.0);
+                ui.horizontal(|ui| {
+                    if flat_button(ui, "[-]", MUTED).clicked() {
+                        self.adjust_font_scale(-0.05, ctx);
+                    }
+                    ui.label(RichText::new(format!("{}%", self.font_percent())).font(cz_mono(12.0)).color(accent()));
+                    if flat_button(ui, "[+]", accent()).clicked() {
+                        self.adjust_font_scale(0.05, ctx);
+                    }
+                });
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("开机自启").font(cz_mono(12.0)).color(FAINT));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.add_space(8.0);
+                        let (label, color) = if self.config.auto_start { ("开", accent()) } else { ("关", FAINT) };
+                        if flat_button(ui, label, color).clicked() {
+                            self.toggle_autostart();
+                        }
+                    });
+                });
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new("主题").font(cz_mono(12.0)).color(FAINT));
+                    for kind in [ThemeKind::Minimal, ThemeKind::Ice, ThemeKind::Amber, ThemeKind::AcidOrange, ThemeKind::AcidGreen] {
+                        let selected = self.theme == kind;
+                        let short = match kind { ThemeKind::Minimal => "黑", ThemeKind::Ice => "冰", ThemeKind::Amber => "琥", ThemeKind::AcidOrange => "橙", ThemeKind::AcidGreen => "绿" };
+                        if flat_button(ui, "■", if selected { accent() } else { FAINT }).on_hover_text(short).clicked() {
+                            self.change_theme(kind, ctx);
+                        }
+                    }
+                });
+                ui.add_space(7.0);
             });
     }
 
+
     fn main_console(&mut self, ctx: &egui::Context) {
         egui::CentralPanel::default()
-            .frame(egui::Frame::none().fill(console_fill()))
+            .frame(egui::Frame::none().fill(console_fill()).inner_margin(egui::Margin::symmetric(10, 0)))
             .show(ctx, |ui| {
-                let compact = ui.available_height() < 620.0 || font_scale() > 1.2;
-                ui.add_space(18.0);
-                {
-                    let header_top = ui.cursor().top();
-                    let header_rect = ui.max_rect();
-                    let painter = ui.painter();
-                    painter.text(egui::pos2(header_rect.left() + 14.0, header_top), Align2::LEFT_TOP, "[ 现场终端 ]", cz_mono(12.0), accent());
-                    painter.text(egui::pos2(header_rect.left() + 190.0, header_top), Align2::LEFT_TOP, "// 救援链路", cz_mono(12.0), FAINT);
-                    if font_scale() <= 1.2 {
-                        painter.text(egui::pos2(header_rect.right() - 14.0, header_top), Align2::RIGHT_TOP, "节点 07 / 本地", cz_mono(12.0), FAINT);
-                    }
+                ui.spacing_mut().item_spacing = egui::vec2(6.0, 2.0);
+                ui.add_space(7.0);
+                let header_top = ui.cursor().top();
+                let header_rect = ui.max_rect();
+                let painter = ui.painter();
+                painter.text(egui::pos2(header_rect.left(), header_top), Align2::LEFT_TOP, "[ 现场终端 ]", cz_mono(12.0), accent());
+                painter.text(egui::pos2(header_rect.left() + 158.0, header_top), Align2::LEFT_TOP, "// 救援链路", cz_mono(12.0), FAINT);
+                if font_scale() <= 1.2 {
+                    painter.text(egui::pos2(header_rect.right(), header_top), Align2::RIGHT_TOP, "节点 07 / 本地", cz_mono(12.0), FAINT);
                 }
-                ui.add_space(16.0);
-                {
-                        self.phase_console(ui);
-                        self.mission_bar(ui);
-                        ui.add_space(8.0);
-                        if !compact {
-                            self.event_stream(ui);
-                            ui.add_space(8.0);
-                        }
-                        if false { cz_panel(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                ui.label(RichText::new("标准程序 / 现场顺序").font(cz_mono(12.0)).color(amber()));
-                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                    ui.label(RichText::new("先确认，再出发").font(cz_mono(12.0)).color(FAINT));
-                                });
-                            });
-                            ui.add_space(3.0);
-                            ui.label(RichText::new("01 确认游戏内状态  ·  02 确认自身可行动  ·  03 再考虑发布或抑制救援草稿").font(cz_mono(12.0)).color(MUTED));
-                        }); }
-                        ui.add_space(10.0);
+                let line_y = header_top + 17.0;
+                painter.line_segment(
+                    [egui::pos2(header_rect.left(), line_y), egui::pos2(header_rect.right(), line_y)],
+                    Stroke::new(1.0, LINE),
+                );
+                ui.add_space(21.0);
+                self.phase_console(ui);
+                self.mission_bar(ui);
+                self.event_stream(ui);
+                if ui.ctx().screen_rect().height() >= 720.0 {
+                    let dock = ui.available_height() - 116.0;
+                    if dock > 0.0 { ui.add_space(dock); }
+                    self.diagnostics_panel(ui);
                 }
+                let bottom = ui.max_rect().bottom();
+                let prompt_y = bottom - 3.0;
+                ui.painter().line_segment(
+                    [egui::pos2(ui.max_rect().left(), prompt_y - 17.0), egui::pos2(ui.max_rect().right(), prompt_y - 17.0)],
+                    Stroke::new(1.0, LINE),
+                );
+                ui.painter().text(
+                    egui::pos2(ui.max_rect().left() + 2.0, prompt_y),
+                    Align2::LEFT_BOTTOM,
+                    r"A:\CZ\AUDIT> _",
+                    cz_mono(12.0),
+                    FAINT,
+                );
+                ui.allocate_space(egui::vec2(ui.available_width(), ui.available_height().max(0.0)));
             });
     }
+
 
     fn mission_bar(&mut self, ui: &mut egui::Ui) {
         let Some(data) = self.dashboard.clone() else { return };
@@ -3608,28 +3551,23 @@ impl CompanionApp {
             MissionAction::Handover => ("例外交接", "响应者"),
         };
         let mut clicked = false;
-        let frame = egui::Frame::none()
-            .fill(Color32::from_rgba_unmultiplied(8, 16, 18, 232))
-            .stroke(Stroke::new(1.0, color))
-            .inner_margin(egui::Margin::symmetric(10, 7));
-        let response = frame.show(ui, |ui| {
-            let rect = ui.max_rect();
-            cz_corners(ui.painter(), rect, color);
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("契约").font(cz_mono(12.0)).color(color));
-                ui.label(RichText::new(format!("// {} / {}", target.code, target.title)).font(cz_mono(12.0)).color(INK));
+        ui.add_space(3.0);
+        let top = ui.cursor().top();
+        ui.painter().line_segment(
+            [egui::pos2(ui.max_rect().left(), top), egui::pos2(ui.max_rect().right(), top)],
+            Stroke::new(1.0, LINE),
+        );
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("任务").font(cz_mono(12.0)).color(color));
+            ui.add_space(5.0);
+            ui.add(egui::Label::new(RichText::new(format!("{} / {}", target.code, target.title)).font(cz_mono(12.0)).color(INK)).truncate());
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if cz_micro_button(ui, &format!("[ {} ]", verb), color).clicked() && !self.action_busy {
+                    clicked = true;
+                }
                 ui.add_space(8.0);
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    let button = egui::Button::new(RichText::new(verb).font(cz_mono(12.0)).color(color).strong())
-                        .fill(PANEL_2)
-                        .stroke(Stroke::new(1.0, color))
-                        .min_size(egui::vec2(148.0, 24.0));
-                    if ui.add_enabled(!self.action_busy, button).clicked() {
-                        clicked = true;
-                    }
-                    ui.add_space(8.0);
-                    ui.label(RichText::new(format!("{} / {}", side, target.counterpart)).font(cz_mono(12.0)).color(FAINT));
-                });
+                ui.label(RichText::new(format!("{} / {}", side, target.counterpart)).font(cz_mono(12.0)).color(FAINT));
             });
         });
         if clicked {
@@ -3656,35 +3594,24 @@ impl CompanionApp {
                 }
             }
         }
-        let _ = response;
     }
 
     fn phase_console(&mut self, ui: &mut egui::Ui) {
-        let frame = egui::Frame::none()
-            .fill(PANEL_DEEP)
-            .stroke(Stroke::new(1.0, LINE_STRONG))
-            .inner_margin(egui::Margin::same(12));
-        frame.show(ui, |ui| {
-            let rect = ui.max_rect();
-            cz_corners(ui.painter(), rect, accent_dim());
-            cz_hazard(ui.painter(), Rect::from_min_max(egui::pos2(rect.left(), rect.top()), egui::pos2(rect.right(), rect.top() + 3.0)));
-            ui.add_space(3.0);
-            ui.horizontal(|ui| {
-                cz_med_cross(ui, cyan());
-                ui.add_space(3.0);
-                ui.label(RichText::new("系统状态 / 状态机").font(cz_mono(12.0)).color(cyan()));
-                ui.add_space(7.0);
-                ui.label(RichText::new("医疗 // 现场单元 07").font(cz_mono(12.0)).color(FAINT));
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.label(RichText::new("自动发布：已锁定").font(cz_mono(12.0)).color(FAINT));
-                    ui.add_space(10.0);
-                    cz_lamp(ui, self.phase.color(), 4.0);
-                });
+        let compact = ui.available_height() < 580.0 || font_scale() > 1.2;
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("系统状态 / 状态机").font(cz_mono(12.0)).color(cyan()));
+            ui.add_space(7.0);
+            ui.label(RichText::new("医疗 // 现场单元 07").font(cz_mono(12.0)).color(FAINT));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.label(RichText::new("自动发布：锁定").font(cz_mono(12.0)).color(FAINT));
+                ui.add_space(8.0);
+                cz_lamp(ui, self.phase.color(), 4.0);
             });
-            ui.add_space(5.0);
-            backlit_chip(ui, self.phase.zh(), phase_tone(self.phase), 25.0);
-            ui.add_space(3.0);
-            if ui.ctx().screen_rect().height() >= 620.0 && font_scale() <= 1.2 {
+        });
+        ui.add_space(4.0);
+        backlit_chip(ui, self.phase.zh(), phase_tone(self.phase), 25.0);
+        ui.add_space(2.0);
+        if !compact {
             ui.label(RichText::new(match self.phase {
                 Phase::Standby => "等待游戏日志接入。链路确认后由人工决定下一步。",
                 Phase::Linked => "日志在线。若你已倒地，按确认键打开发布台。",
@@ -3693,98 +3620,109 @@ impl CompanionApp {
                 Phase::Suppressed => "主动重生。正在自动中止本机求援，不计信誉扣分。",
                 Phase::Dead => "检测到本机死亡事件。正在自动中止本机求援。",
             }).font(cz_mono(12.0)).color(MUTED));
+        }
+        ui.add_space(4.0);
+        let time = ui.input(|i| i.time);
+        let ecg_color = match self.phase { Phase::Downed => danger(), Phase::Suppressed | Phase::Dead => amber(), _ => cyan() };
+        paint_ecg(ui, if compact { 32.0 } else { 38.0 }, ecg_color, time);
+        ui.add_space(4.0);
+        let mut action = 0u8;
+        let tile_width = (ui.available_width() - 8.0) / 3.0;
+        ui.horizontal(|ui| {
+            if cz_action_tile(ui, tile_width, "D", "倒地", "本地确认", danger()).clicked() {
+                action = 1;
             }
-            ui.add_space(7.0);
-            let time = ui.input(|i| i.time);
-            let ecg_color = match self.phase { Phase::Downed => danger(), Phase::Suppressed | Phase::Dead => amber(), _ => cyan() };
-            paint_ecg(ui, 48.0, ecg_color, time);
-            ui.add_space(6.0);
-            ui.horizontal(|ui| {
-                backlit_chip(ui, "需要人工确认", GlowTone::Warn, 12.0);
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.label(RichText::new("无自动发布").font(cz_mono(12.0)).color(FAINT));
-                });
-            });
-            ui.add_space(8.0);
-            let mut action = 0u8;
-            let tile_width = (ui.available_width() - 12.0) / 3.0;
-            ui.horizontal(|ui| {
-                if cz_action_tile(ui, tile_width, "D", "倒地", "本地确认", danger()).clicked() {
-                    action = 1;
-                }
-                ui.add_space(5.0);
-                if cz_action_tile(ui, tile_width, "R", "恢复", "已恢复", accent()).clicked() {
-                    action = 2;
-                }
-                ui.add_space(5.0);
-                if cz_action_tile(ui, tile_width, "X", "抑制", "抑制发布", amber()).clicked() {
-                    action = 3;
-                }
-            });
-            if action == 1 {
-                let ctx = ui.ctx().clone();
-                self.action_down(&ctx);
-            } else if action == 2 {
-                let ctx = ui.ctx().clone();
-                self.action_safe(&ctx);
-            } else if action == 3 {
-                let ctx = ui.ctx().clone();
-                self.action_suppress(&ctx);
+            ui.add_space(2.0);
+            if cz_action_tile(ui, tile_width, "R", "恢复", "已恢复", accent()).clicked() {
+                action = 2;
             }
-            ui.add_space(8.0);
-            if ui.ctx().screen_rect().height() >= 620.0 {
-            ui.horizontal_wrapped(|ui| {
-                cz_chip(ui, "日志", self.log_source_label(), MUTED);
-                cz_chip(ui, "玩家", self.player.clone().unwrap_or_else(|| "扫描中".to_owned()), accent());
-                cz_chip(ui, "中继", "已连接".to_owned(), accent());
-                cz_chip(ui, "字号", format!("{}%", self.font_percent()), MUTED);
-            });
+            ui.add_space(2.0);
+            if cz_action_tile(ui, tile_width, "X", "抑制", "抑制发布", amber()).clicked() {
+                action = 3;
             }
         });
+        if action == 1 {
+            let ctx = ui.ctx().clone();
+            self.action_down(&ctx);
+        } else if action == 2 {
+            let ctx = ui.ctx().clone();
+            self.action_safe(&ctx);
+        } else if action == 3 {
+            let ctx = ui.ctx().clone();
+            self.action_suppress(&ctx);
+        }
+        ui.add_space(5.0);
     }
 
+
     fn event_stream(&mut self, ui: &mut egui::Ui) {
-        let frame = egui::Frame::none()
-            .fill(PANEL)
-            .stroke(Stroke::new(1.0, LINE_STRONG))
-            .inner_margin(egui::Margin::same(10));
-        frame.show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("本地事件日志").font(cz_mono(12.0)).color(accent_dim()));
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if cz_micro_button(ui, "完整日志", MUTED).clicked() {
-                        self.show_log = true;
-                        self.log_page = 0;
-                    }
-                    ui.add_space(8.0);
-                    ui.label(RichText::new("实时审计 / 本地").font(cz_mono(12.0)).color(FAINT));
-                });
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("本地事件日志").font(cz_mono(12.0)).color(accent_dim()));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if flat_button(ui, "[ 完整日志 ]", MUTED).clicked() {
+                    self.show_log = true;
+                    self.log_page = 0;
+                }
+                ui.add_space(8.0);
+                ui.label(RichText::new("实时审计 / 本地").font(cz_mono(12.0)).color(FAINT));
             });
-            ui.add_space(4.0);
-            ui.painter().line_segment(
-                [egui::pos2(ui.max_rect().left(), ui.cursor().top()), egui::pos2(ui.max_rect().right(), ui.cursor().top())],
-                Stroke::new(1.0, LINE),
-            );
-            ui.add_space(3.0);
-            {
-                    for event in self.events.iter().rev().take(if ui.ctx().screen_rect().height() < 620.0 || font_scale() > 1.2 { 2 } else { 6 }) {
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new(event.at.format("%H:%M:%S").to_string()).font(cz_mono(12.0)).color(FAINT));
-                            ui.add_space(7.0);
-                            let event_tone = match event.level { EventLevel::Info => GlowTone::Info, EventLevel::Good => GlowTone::Online, EventLevel::Warn => GlowTone::Warn, EventLevel::Signal => GlowTone::Alert };
-                            backlit_chip(ui, event.level.tag(), event_tone, 12.0);
-                            ui.add_space(7.0);
-                            ui.label(RichText::new(&event.text).font(cz_mono(12.0)).color(INK_SOFT));
-                        });
-                        ui.add_space(3.0);
-                    }
-            }
         });
+        let line_y = ui.cursor().top() + 2.0;
+        ui.painter().line_segment(
+            [egui::pos2(ui.max_rect().left(), line_y), egui::pos2(ui.max_rect().right(), line_y)],
+            Stroke::new(1.0, LINE),
+        );
+        ui.add_space(5.0);
+        let limit = if ui.ctx().screen_rect().height() < 640.0 || font_scale() > 1.2 { 3 } else { 8 };
+        for event in self.events.iter().rev().take(limit) {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(event.at.format("%H:%M:%S").to_string()).font(cz_mono(12.0)).color(FAINT));
+                ui.add_space(6.0);
+                let event_tone = match event.level { EventLevel::Info => GlowTone::Info, EventLevel::Good => GlowTone::Online, EventLevel::Warn => GlowTone::Warn, EventLevel::Signal => GlowTone::Alert };
+                backlit_chip(ui, event.level.tag(), event_tone, 12.0);
+                ui.add_space(6.0);
+                ui.add(egui::Label::new(RichText::new(&event.text).font(cz_mono(12.0)).color(INK_SOFT)).truncate());
+            });
+            ui.add_space(1.0);
+        }
+        let left = ui.max_rect().left();
+        let right = ui.max_rect().right();
+        let bottom = ui.max_rect().bottom() - 24.0;
+        let mut tick = ui.cursor().top() + 8.0;
+        while tick < bottom {
+            ui.painter().line_segment([egui::pos2(left, tick), egui::pos2(left + 3.0, tick)], Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 10)));
+            ui.painter().line_segment([egui::pos2(right - 3.0, tick), egui::pos2(right, tick)], Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 10)));
+            tick += 28.0;
+        }
+    }
+
+    fn diagnostics_panel(&mut self, ui: &mut egui::Ui) {
+        cz_section(ui, "08", "链路诊断", "本地");
+        ui.add_space(2.0);
+        let width = (ui.available_width() - 26.0) / 2.0;
+        ui.horizontal(|ui| {
+            ui.vertical(|ui| {
+                ui.set_width(width);
+                let token_ok = !self.api.token.is_empty();
+                diag_row(ui, "令牌", if token_ok { "已认证 / 摘要有效" } else { "未接入" }, if token_ok { GlowTone::Online } else { GlowTone::Alert });
+                diag_row(ui, "中继", if self.sse_connected { "实时 / 已连接" } else { "轮询 / 降级" }, if self.sse_connected { GlowTone::Online } else { GlowTone::Warn });
+                diag_row(ui, "日志", &self.log_status, if self.log_status.starts_with("在线") { GlowTone::Online } else { GlowTone::Warn });
+            });
+            ui.add_space(14.0);
+            ui.vertical(|ui| {
+                ui.set_width(width);
+                let hotkey_ok = self.hotkeys.error.is_none();
+                diag_row(ui, "快捷键", if hotkey_ok { "全局 / 已注册" } else { "冲突 / 备用键" }, if hotkey_ok { GlowTone::Online } else { GlowTone::Warn });
+                diag_row(ui, "自动发布", "锁定 / 人工确认", GlowTone::Neutral);
+                diag_row(ui, "版本", &format!("v{} / WIN64", env!("CARGO_PKG_VERSION")), GlowTone::Info);
+            });
+        });
+        ui.add_space(2.0);
     }
 
     fn footer_bar(&mut self, ctx: &egui::Context) {
         egui::TopBottomPanel::bottom("cz_footer")
-            .exact_height(24.0)
+            .exact_height(21.0)
             .frame(egui::Frame::none().fill(BG_DEEP))
             .show(ctx, |ui| {
                 let rect = ui.max_rect();
@@ -3792,23 +3730,21 @@ impl CompanionApp {
                     [egui::pos2(rect.left(), rect.top()), egui::pos2(rect.right(), rect.top())],
                     Stroke::new(1.0, LINE),
                 );
-                ui.horizontal(|ui| {
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                     ui.add_space(10.0);
-                    ui.label(RichText::new("C:\\CZ\\COMPANION>").font(cz_mono(12.0)).color(accent_dim()));
-                    ui.label(RichText::new("_").font(cz_mono(12.0)).color(accent()));
+                    ui.label(RichText::new("就绪").font(cz_mono(12.0)).color(accent()));
+                    ui.add_space(8.0);
+                    ui.label(RichText::new("本地审计 / 只读").font(cz_mono(12.0)).color(FAINT));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         ui.add_space(10.0);
-                        if font_scale() <= 1.2 {
-                            ui.label(RichText::new("已连接 / 读写日志").font(cz_mono(12.0)).color(FAINT));
-                            ui.add_space(14.0);
-                            ui.label(RichText::new("频道 890 / 中继 08").font(cz_mono(12.0)).color(MUTED));
-                        } else {
-                            ui.label(RichText::new("链路在线").font(cz_mono(12.0)).color(accent()));
-                        }
+                        ui.label(RichText::new("频道 08 / 本地").font(cz_mono(12.0)).color(FAINT));
+                        ui.add_space(12.0);
+                        ui.label(RichText::new("链路 / 本地").font(cz_mono(12.0)).color(MUTED));
                     });
                 });
             });
     }
+
 
     fn log_source_label(&self) -> String {
         if self.config.log_path.contains("PTU") {
@@ -3927,22 +3863,23 @@ fn cz_panel(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
 
 fn cz_section(ui: &mut egui::Ui, index: &str, title: &str, sub: &str) {
     let response = ui.horizontal(|ui| {
-        ui.add_space(8.0);
-        ui.label(RichText::new(index).font(cz_mono(12.0)).color(accent()));
-        ui.label(RichText::new("//").font(cz_mono(12.0)).color(FAINT));
+        ui.add_space(2.0);
+        ui.label(RichText::new(index).font(cz_mono(12.0)).color(accent_dim()));
+        ui.add_space(2.0);
         ui.label(RichText::new(title).font(cz_mono(12.0)).color(INK_SOFT).strong());
         if font_scale() <= 1.2 {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.add_space(8.0);
+                ui.add_space(2.0);
                 ui.label(RichText::new(sub).font(cz_mono(12.0)).color(FAINT));
             });
         }
     });
     let rect = response.response.rect;
     ui.painter().line_segment(
-        [egui::pos2(rect.left() + 8.0, rect.bottom() + 1.0), egui::pos2(rect.right() - 8.0, rect.bottom() + 1.0)],
-        Stroke::new(0.6, LINE),
+        [egui::pos2(rect.left() + 2.0, rect.bottom() + 2.0), egui::pos2(rect.right() - 2.0, rect.bottom() + 2.0)],
+        Stroke::new(1.0, LINE),
     );
+    ui.add_space(1.0);
 }
 
 fn cz_data(ui: &mut egui::Ui, label: &str, value: impl Into<String>, color: Color32) {
@@ -4010,8 +3947,8 @@ fn phase_tone(phase: Phase) -> GlowTone {
 fn backlit_chip(ui: &mut egui::Ui, text: &str, tone: GlowTone, size: f32) -> egui::Response {
     let color = tone.color();
     let font = cz_mono(size);
-    let galley = ui.fonts(|fonts| fonts.layout_no_wrap(text.to_owned(), font.clone(), INK));
-    let pad = egui::vec2(8.0, 3.0);
+    let galley = ui.fonts(|fonts| fonts.layout_no_wrap(text.to_owned(), font.clone(), color));
+    let pad = egui::vec2(6.0, 1.0);
     let desired = galley.size() + pad * 2.0;
     let (rect, response) = ui.allocate_exact_size(desired, Sense::hover());
     let time = ui.input(|input| input.time) as f32;
@@ -4020,31 +3957,31 @@ fn backlit_chip(ui: &mut egui::Ui, text: &str, tone: GlowTone, size: f32) -> egu
     painter.rect_filled(
         rect,
         0.0,
-        Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), (18.0 + pulse * 24.0) as u8),
+        Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), (5.0 + pulse * 9.0) as u8),
     );
     painter.rect_stroke(
         rect,
         0.0,
-        Stroke::new(1.0, Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), (105.0 + pulse * 110.0) as u8)),
+        Stroke::new(1.0, Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), (62.0 + pulse * 92.0) as u8)),
         egui::StrokeKind::Inside,
     );
-    // A narrow scan band keeps the label alive without becoming a strobe.
-    let scan_x = rect.left() + ((time * 28.0 + tone.seed() * 19.0) % (rect.width() + 24.0)) - 12.0;
-    let band = Rect::from_min_max(
-        egui::pos2(scan_x.max(rect.left() + 1.0), rect.top() + 2.0),
-        egui::pos2((scan_x + 13.0).min(rect.right() - 1.0), rect.bottom() - 2.0),
+    painter.rect_filled(
+        Rect::from_min_max(rect.min, egui::pos2(rect.left() + 2.0, rect.bottom())),
+        0.0,
+        Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), (130.0 + pulse * 90.0) as u8),
     );
-    painter.rect_filled(band, 0.0, Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), (10.0 + pulse * 14.0) as u8));
-    let text_pos = rect.center() - galley.size() / 2.0;
-    let glow_galley = ui.fonts(|fonts| {
-        fonts.layout_no_wrap(text.to_owned(), font.clone(), Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), (24.0 + pulse * 42.0) as u8))
-    });
-    for (dx, dy) in [(-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0)] {
-        painter.galley(text_pos + egui::vec2(dx, dy), glow_galley.clone(), color);
-    }
-    painter.galley(text_pos, galley, INK);
+    let scan_x = rect.left() + ((time * 25.0 + tone.seed() * 17.0) % (rect.width() + 18.0)) - 9.0;
+    let band = Rect::from_min_max(
+        egui::pos2(scan_x.max(rect.left() + 3.0), rect.top() + 1.0),
+        egui::pos2((scan_x + 9.0).min(rect.right() - 1.0), rect.bottom() - 1.0),
+    );
+    painter.rect_filled(band, 0.0, Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), (7.0 + pulse * 10.0) as u8));
+    let text_pos = rect.center() - galley.size() / 2.0 + egui::vec2(1.0, 0.0);
+    painter.galley(text_pos, galley, color);
     response
 }
+
+
 
 fn cz_data_chip(ui: &mut egui::Ui, label: &str, value: &str, tone: GlowTone) {
     ui.horizontal(|ui| {
@@ -4053,6 +3990,16 @@ fn cz_data_chip(ui: &mut egui::Ui, label: &str, value: &str, tone: GlowTone) {
             backlit_chip(ui, value, tone, 12.0);
         });
     });
+}
+
+fn diag_row(ui: &mut egui::Ui, label: &str, value: &str, tone: GlowTone) {
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(label).font(cz_mono(12.0)).color(FAINT));
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui.label(RichText::new(value).font(cz_mono(12.0)).color(tone.color()));
+        });
+    });
+    ui.add_space(1.0);
 }
 
 fn cz_chip(ui: &mut egui::Ui, label: &str, value: String, color: Color32) {
@@ -4068,25 +4015,27 @@ fn cz_chip(ui: &mut egui::Ui, label: &str, value: String, color: Color32) {
 fn cz_micro_button(ui: &mut egui::Ui, label: &str, color: Color32) -> egui::Response {
     ui.add(
         egui::Button::new(RichText::new(label).font(cz_mono(12.0)).color(color))
-            .fill(PANEL_2)
-            .stroke(Stroke::new(1.0, LINE_STRONG))
-            .min_size(egui::vec2(0.0, 22.0)),
+            .fill(Color32::TRANSPARENT)
+            .stroke(Stroke::new(1.0, LINE))
+            .min_size(egui::vec2(0.0, 19.0)),
+    )
+}
+
+fn flat_button(ui: &mut egui::Ui, label: &str, color: Color32) -> egui::Response {
+    ui.add(
+        egui::Button::new(RichText::new(label).font(cz_mono(12.0)).color(color))
+            .frame(false)
+            .min_size(egui::vec2(0.0, 18.0)),
     )
 }
 
 fn cz_hotkey(ui: &mut egui::Ui, keys: &str, action: &str, color: Color32) {
     ui.horizontal(|ui| {
-        egui::Frame::none()
-            .fill(BG_DEEP)
-            .stroke(Stroke::new(1.0, LINE_STRONG))
-            .inner_margin(egui::Margin::symmetric(4, 2))
-            .show(ui, |ui| {
-                ui.label(RichText::new(keys).font(cz_mono(12.0)).color(color));
-            });
-        ui.add_space(3.0);
+        ui.label(RichText::new(keys).font(cz_mono(12.0)).color(color));
+        ui.add_space(6.0);
         ui.label(RichText::new(action).font(cz_mono(12.0)).color(MUTED));
     });
-    ui.add_space(3.0);
+    ui.add_space(1.0);
 }
 
 fn cz_step(ui: &mut egui::Ui, number: &str, title: &str, sub: &str, done: bool, active: bool, color: Color32) {
@@ -4102,14 +4051,15 @@ fn cz_step(ui: &mut egui::Ui, number: &str, title: &str, sub: &str, done: bool, 
 }
 
 fn cz_action_tile(ui: &mut egui::Ui, width: f32, tag: &str, title: &str, sub: &str, color: Color32) -> egui::Response {
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(width.max(80.0), 52.0), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width.max(72.0), 43.0), Sense::click());
     let painter = ui.painter();
-    let fill = if response.hovered() { PANEL_2 } else { PANEL_DEEP };
-    painter.rect_filled(rect, 0.0, fill);
-    painter.rect_stroke(rect, 0.0, Stroke::new(1.0, if response.hovered() { color } else { LINE_STRONG }), egui::StrokeKind::Inside);
-    painter.rect_filled(Rect::from_min_size(rect.min, egui::vec2(3.0, rect.height())), 0.0, color);
-    painter.text(egui::pos2(rect.left() + 9.0, rect.top() + 16.0), Align2::LEFT_CENTER, format!("[{}] {}", tag, title), cz_mono(12.0), color);
-    painter.text(egui::pos2(rect.left() + 9.0, rect.top() + 34.0), Align2::LEFT_CENTER, sub, cz_mono(12.0), MUTED);
+    if response.hovered() {
+        painter.rect_filled(rect, 0.0, Color32::from_rgba_unmultiplied(255, 255, 255, 5));
+    }
+    painter.rect_stroke(rect, 0.0, Stroke::new(1.0, if response.hovered() { color } else { LINE }), egui::StrokeKind::Inside);
+    painter.rect_filled(Rect::from_min_size(rect.min, egui::vec2(2.0, rect.height())), 0.0, color);
+    painter.text(egui::pos2(rect.left() + 8.0, rect.top() + 14.0), Align2::LEFT_CENTER, format!("[{}] {}", tag, title), cz_mono(12.0), color);
+    painter.text(egui::pos2(rect.left() + 8.0, rect.top() + 29.0), Align2::LEFT_CENTER, sub, cz_mono(12.0), FAINT);
     response
 }
 
