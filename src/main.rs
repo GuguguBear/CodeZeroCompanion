@@ -44,6 +44,8 @@ const CYAN: Color32 = Color32::from_rgb(126, 214, 235);
 const STEEL: Color32 = Color32::from_rgb(184, 202, 201);
 const HAZARD: Color32 = Color32::from_rgb(222, 183, 91);
 const PANEL_DEEP: Color32 = Color32::from_rgb(7, 7, 8);
+const MIN_WINDOW_WIDTH: f32 = 1024.0;
+const MIN_WINDOW_HEIGHT: f32 = 768.0;
 
 // ---------------------------------------------------------------------------
 // Local audio cues
@@ -1186,6 +1188,17 @@ struct Notice {
     started: Instant,
 }
 
+#[derive(Clone, Copy)]
+struct ResizeDrag {
+    start_pointer: egui::Pos2,
+    start_outer_pos: egui::Pos2,
+    start_size: egui::Vec2,
+    left: bool,
+    right: bool,
+    top: bool,
+    bottom: bool,
+}
+
 struct CompanionApp {
     config: Config,
     theme: ThemeKind,
@@ -1249,6 +1262,7 @@ struct CompanionApp {
     log_page: usize,
     geometry_saved_at: Instant,
     geometry_last: Option<(Vec2, Pos2, bool)>,
+    resize_drag: Option<ResizeDrag>,
 }
 
 impl CompanionApp {
@@ -1300,6 +1314,7 @@ impl CompanionApp {
             log_page: 0,
             geometry_saved_at: Instant::now(),
             geometry_last: None,
+            resize_drag: None,
             theme: initial_theme,
             api: CompanionApi::new(initial_server, initial_companion_token),
             auth_phase: if initial_token.trim().is_empty() { AuthPhase::Token } else { AuthPhase::Checking },
@@ -2074,6 +2089,102 @@ impl CompanionApp {
         }
     }
 
+    fn handle_window_resize(&mut self, ctx: &egui::Context) {
+        let viewport = ctx.input(|input| input.viewport().clone());
+        if viewport.maximized.unwrap_or(false) || viewport.fullscreen.unwrap_or(false) {
+            self.resize_drag = None;
+            return;
+        }
+        let Some(pointer) = ctx.input(|input| input.pointer.interact_pos().or(input.pointer.hover_pos())) else {
+            if !ctx.input(|input| input.pointer.primary_down()) {
+                self.resize_drag = None;
+            }
+            return;
+        };
+        let screen = ctx.screen_rect();
+        let edge = 8.0;
+        let corner = 20.0;
+        let left = pointer.x < screen.left() + edge;
+        let right = pointer.x > screen.right() - edge;
+        let top = pointer.y < screen.top() + edge;
+        let bottom = pointer.y > screen.bottom() - edge;
+        let near = left || right || top || bottom;
+        let cursor = if (left && top) || (right && bottom) {
+            egui::CursorIcon::ResizeNwSe
+        } else if (right && top) || (left && bottom) {
+            egui::CursorIcon::ResizeNeSw
+        } else if left || right {
+            egui::CursorIcon::ResizeHorizontal
+        } else if top || bottom {
+            egui::CursorIcon::ResizeVertical
+        } else {
+            egui::CursorIcon::Default
+        };
+        if self.resize_drag.is_none() {
+            if near {
+                ctx.set_cursor_icon(cursor);
+            }
+            if !near || !ctx.input(|input| input.pointer.primary_pressed()) {
+                return;
+            }
+            let Some(outer) = viewport.outer_rect.or(viewport.inner_rect) else { return };
+            let Some(inner) = viewport.inner_rect else { return };
+            self.resize_drag = Some(ResizeDrag {
+                start_pointer: pointer,
+                start_outer_pos: outer.min,
+                start_size: inner.size(),
+                left,
+                right,
+                top,
+                bottom,
+            });
+            return;
+        }
+        if !ctx.input(|input| input.pointer.primary_down()) {
+            self.resize_drag = None;
+            return;
+        }
+        let Some(drag) = self.resize_drag else { return };
+        ctx.set_cursor_icon(cursor);
+        let dx = pointer.x - drag.start_pointer.x;
+        let dy = pointer.y - drag.start_pointer.y;
+        let mut width = drag.start_size.x;
+        let mut height = drag.start_size.y;
+        if drag.left { width -= dx; }
+        if drag.right { width += dx; }
+        if drag.top { height -= dy; }
+        if drag.bottom { height += dy; }
+        let width = width.max(MIN_WINDOW_WIDTH);
+        let height = height.max(MIN_WINDOW_HEIGHT);
+        let mut x = drag.start_outer_pos.x;
+        let mut y = drag.start_outer_pos.y;
+        if drag.left { x += drag.start_size.x - width; }
+        if drag.top { y += drag.start_size.y - height; }
+        let size = egui::vec2(width, height);
+        let pos = egui::pos2(x, y);
+        let current_inner = viewport.inner_rect.map(|rect| rect.size()).unwrap_or(egui::Vec2::ZERO);
+        let current_outer = viewport.outer_rect.map(|rect| rect.min).unwrap_or(egui::Pos2::ZERO);
+        if (size - current_inner).length() > 0.5 || (pos - current_outer).length() > 0.5 {
+            ctx.send_viewport_cmd(ViewportCommand::OuterPosition(pos));
+            ctx.send_viewport_cmd(ViewportCommand::InnerSize(size));
+        }
+    }
+
+    fn enforce_min_window(&self, ctx: &egui::Context) {
+        let info = ctx.input(|input| input.viewport().clone());
+        if info.maximized.unwrap_or(false) || info.fullscreen.unwrap_or(false) {
+            return;
+        }
+        let Some(rect) = info.inner_rect else { return };
+        let size = rect.size();
+        if size.x + 0.5 < MIN_WINDOW_WIDTH || size.y + 0.5 < MIN_WINDOW_HEIGHT {
+            ctx.send_viewport_cmd(ViewportCommand::InnerSize(egui::vec2(
+                size.x.max(MIN_WINDOW_WIDTH),
+                size.y.max(MIN_WINDOW_HEIGHT),
+            )));
+        }
+    }
+
     fn maybe_save_geometry(&mut self, ctx: &egui::Context) {
         if self.geometry_saved_at.elapsed() < Duration::from_millis(650) {
             return;
@@ -2100,7 +2211,7 @@ impl CompanionApp {
         self.config.window_maximized = maximized;
         if !maximized {
             self.config.window_pos = Some([pos.x, pos.y]);
-            self.config.window_size = Some([size.x.max(980.0), size.y.max(680.0)]);
+            self.config.window_size = Some([size.x.max(MIN_WINDOW_WIDTH), size.y.max(MIN_WINDOW_HEIGHT)]);
         }
         save_config(&self.config);
     }
@@ -4174,32 +4285,6 @@ fn paint_window_frame(ctx: &egui::Context) {
     }
 }
 
-fn resize_handles(ctx: &egui::Context) {
-    let screen = ctx.screen_rect();
-    let t = 4.0;
-    let zones = [
-        (Rect::from_min_max(egui::pos2(screen.left(), screen.top()), egui::pos2(screen.right(), screen.top() + t)), ResizeDirection::North),
-        (Rect::from_min_max(egui::pos2(screen.left(), screen.bottom() - t), egui::pos2(screen.right(), screen.bottom())), ResizeDirection::South),
-        (Rect::from_min_max(egui::pos2(screen.left(), screen.top()), egui::pos2(screen.left() + t, screen.bottom())), ResizeDirection::West),
-        (Rect::from_min_max(egui::pos2(screen.right() - t, screen.top()), egui::pos2(screen.right(), screen.bottom())), ResizeDirection::East),
-        (Rect::from_min_max(egui::pos2(screen.left(), screen.top()), egui::pos2(screen.left() + t, screen.top() + t)), ResizeDirection::NorthWest),
-        (Rect::from_min_max(egui::pos2(screen.right() - t, screen.top()), egui::pos2(screen.right(), screen.top() + t)), ResizeDirection::NorthEast),
-        (Rect::from_min_max(egui::pos2(screen.left(), screen.bottom() - t), egui::pos2(screen.left() + t, screen.bottom())), ResizeDirection::SouthWest),
-        (Rect::from_min_max(egui::pos2(screen.right() - t, screen.bottom() - t), egui::pos2(screen.right(), screen.bottom())), ResizeDirection::SouthEast),
-    ];
-    for (index, (rect, direction)) in zones.into_iter().enumerate() {
-        let rect = rect;
-        egui::Area::new(egui::Id::new(("cz_resize", index)))
-            .order(egui::Order::Foreground)
-            .fixed_pos(rect.min)
-            .show(ctx, |ui| {
-                let (_, response) = ui.allocate_exact_size(rect.size(), Sense::drag());
-                if response.drag_started() {
-                    ctx.send_viewport_cmd(ViewportCommand::BeginResize(direction));
-                }
-            });
-    }
-}
 
 impl eframe::App for CompanionApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
@@ -4210,6 +4295,7 @@ impl eframe::App for CompanionApp {
         self.poll_actions();
         self.poll_tray(ctx);
         self.poll_sse();
+        self.enforce_min_window(ctx);
         self.spawn_poll();
         if ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
             if self.show_request { self.show_request = false; }
@@ -4262,7 +4348,7 @@ impl eframe::App for CompanionApp {
             self.auth_overlay(ctx);
             paint_crt_overlay(ctx);
             paint_window_frame(ctx);
-            resize_handles(ctx);
+            self.handle_window_resize(ctx);
             self.maybe_save_geometry(ctx);
             ctx.request_repaint_after(Duration::from_millis(if auth_active { 16 } else { 33 }));
             return;
@@ -4286,7 +4372,7 @@ impl eframe::App for CompanionApp {
         self.notice_overlay(ctx);
         paint_crt_overlay(ctx);
         paint_window_frame(ctx);
-        resize_handles(ctx);
+        self.handle_window_resize(ctx);
         self.maybe_save_geometry(ctx);
         ctx.request_repaint_after(Duration::from_millis(33));
     }
@@ -4998,8 +5084,8 @@ fn open_url(url: &str) {
 fn main() -> eframe::Result<()> {
     let saved = load_config();
     let mut viewport = egui::ViewportBuilder::default()
-        .with_inner_size(saved.window_size.map(|[w, h]| [w.max(980.0), h.max(680.0)]).unwrap_or([1180.0, 820.0]))
-        .with_min_inner_size([980.0, 680.0])
+        .with_inner_size(saved.window_size.map(|[w, h]| [w.max(MIN_WINDOW_WIDTH), h.max(MIN_WINDOW_HEIGHT)]).unwrap_or([1180.0, 820.0]))
+        .with_min_inner_size([MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT])
         .with_decorations(false)
         .with_resizable(true)
         .with_title("CODE ZERO / 现场终端");
