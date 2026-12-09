@@ -557,9 +557,9 @@ impl CompanionApp {
                             self.show_request = true;
                         }
                         ui.add_space(5.0);
-                        if n_button(ui, "打开救援网络  ↗", N_MINT, true).clicked() { open_url(SITE_URL); }
+                        if n_button(ui, "打开救援网络  ↗", N_MINT, true).clicked() { ui.ctx().open_url(egui::OpenUrl::new_tab(SITE_URL)); }
                         ui.add_space(5.0);
-                        if n_button(ui, "进入星际市场  ↗", N_AMBER, true).clicked() { open_url(&format!("{}/#/market", SITE_URL)); }
+                        if n_button(ui, "进入星际市场  ↗", N_AMBER, true).clicked() { ui.ctx().open_url(egui::OpenUrl::new_tab(format!("{}/#/market", SITE_URL))); }
                     });
 
                     let mut open_request = false;
@@ -927,17 +927,26 @@ impl CompanionApp {
                             ui.label(RichText::new(error).font(cz_mono(12.0)).color(N_SIGNAL));
                         }
                         ui.add_space(9.0);
-                        ui.label(RichText::new("没有令牌？登录 cz.cltbbs.com → 成员档案 → 现场终端。").font(cz_mono(12.0)).color(N_FAINT));
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(RichText::new("没有令牌？").font(cz_mono(12.0)).color(N_FAINT));
+                            let link_response = ui.add(egui::Link::new(
+                                RichText::new("打开救援网络  ↗").font(cz_mono(12.0)).color(N_MINT),
+                            ))
+                            .on_hover_text("在浏览器打开 cz.cltbbs.com")
+                            .on_hover_cursor(egui::CursorIcon::PointingHand);
+                            if link_response.clicked() {
+                                ui.ctx().copy_text(SITE_URL.to_owned());
+                                ui.ctx().open_url(egui::OpenUrl::new_tab(SITE_URL));
+                                self.browser_hint = Some(Instant::now());
+                            }
+                            ui.label(RichText::new("登录后从成员档案生成令牌。").font(cz_mono(12.0)).color(N_FAINT));
+                        });
+                        if self.browser_hint.map(|started| started.elapsed() < Duration::from_secs(7)).unwrap_or(false) {
+                            ui.add_space(4.0);
+                            ui.label(RichText::new("已请求打开浏览器，同时复制了网址。").font(cz_mono(11.0)).color(N_FAINT));
+                        }
                     });
-                    ui.add_space(12.0);
-                    let open_response = ui.add_sized(
-                        [240.0, 34.0],
-                        egui::Button::new(RichText::new("打开救援网络  ↗").font(cz_mono(13.0)).color(N_MINT))
-                            .fill(Color32::from_rgba_unmultiplied(5, 14, 16, 240))
-                            .stroke(Stroke::new(1.0_f32, n_alpha(N_MINT, 110))),
-                    ).on_hover_cursor(egui::CursorIcon::PointingHand);
-                    if open_response.clicked() { open_url(SITE_URL); }
-                    ui.add_space(18.0);
+                    ui.add_space(16.0);
                     ui.label(RichText::new("TOKEN / LOCAL ENCRYPTED STORE    •    NETWORK / UEE RELAY CH-08").font(cz_mono(12.0)).color(N_FAINT));
                 });
             });
