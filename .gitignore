@@ -1,0 +1,10 @@
+target/
+dist/
+*.exe
+*.zip
+qa-*.png
+.cztest*/
+.cztest-*
+config.json
+.env
+.env.*
