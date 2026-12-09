@@ -20,6 +20,7 @@ use global_hotkey::{
     GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState,
 };
 use regex::Regex;
+use sha2::{Digest, Sha256};
 use serde::{Deserialize, Serialize};
 
 const BG: Color32 = Color32::from_rgb(5, 6, 7);
@@ -1188,6 +1189,38 @@ struct Notice {
     started: Instant,
 }
 
+#[derive(Clone, Deserialize)]
+struct UpdateInfo {
+    version: String,
+    #[serde(default)]
+    notes: String,
+    url: String,
+    sha256: String,
+    #[serde(default)]
+    size: u64,
+}
+
+#[derive(Clone)]
+enum UpdatePhase {
+    Hidden,
+    Checking,
+    Available,
+    Downloading { received: u64, total: u64 },
+    Verifying,
+    Applying,
+    Error(String),
+}
+
+enum UpdateEvent {
+    Available(UpdateInfo),
+    UpToDate,
+    CheckFailed,
+    Progress(u64, u64),
+    Verifying,
+    Ready(PathBuf),
+    Failed(String),
+}
+
 #[derive(Clone, Copy)]
 struct ResizeDrag {
     start_pointer: egui::Pos2,
@@ -1263,10 +1296,17 @@ struct CompanionApp {
     geometry_saved_at: Instant,
     geometry_last: Option<(Vec2, Pos2, bool)>,
     resize_drag: Option<ResizeDrag>,
+    update_phase: UpdatePhase,
+    update_info: Option<UpdateInfo>,
+    update_rx: Option<Receiver<UpdateEvent>>,
+    update_check_started: bool,
+    update_ready_at: Option<Instant>,
+    update_ready_path: Option<PathBuf>,
+    post_update_until: Option<Instant>,
 }
 
 impl CompanionApp {
-    fn new(cc: &eframe::CreationContext<'_>) -> Self {
+    fn new(cc: &eframe::CreationContext<'_>, post_update: bool) -> Self {
         let config = load_config();
         set_active_palette(config.theme);
         set_global_font_scale(config.font_scale);
@@ -1315,6 +1355,13 @@ impl CompanionApp {
             geometry_saved_at: Instant::now(),
             geometry_last: None,
             resize_drag: None,
+            update_phase: UpdatePhase::Hidden,
+            update_info: None,
+            update_rx: None,
+            update_check_started: false,
+            update_ready_at: None,
+            update_ready_path: None,
+            post_update_until: if post_update { Some(Instant::now() + Duration::from_millis(2400)) } else { None },
             theme: initial_theme,
             api: CompanionApi::new(initial_server, initial_companion_token),
             auth_phase: if initial_token.trim().is_empty() { AuthPhase::Token } else { AuthPhase::Checking },
@@ -2087,6 +2134,392 @@ impl CompanionApp {
         if self.sound_enabled {
             play_sound(SoundCue::Good);
         }
+    }
+
+    fn start_update_check(&mut self) {
+        if self.update_check_started {
+            return;
+        }
+        self.update_check_started = true;
+        self.update_phase = UpdatePhase::Checking;
+        let base = self.config.server_url.trim_end_matches('/').to_owned();
+        let (tx, rx) = channel();
+        self.update_rx = Some(rx);
+        std::thread::spawn(move || {
+            let agent = match ureq::AgentBuilder::new().timeout(Duration::from_secs(10)).build() {
+                agent => agent,
+            };
+            let manifest_url = format!("{base}/companion-update.json");
+            let result = (|| -> Result<Option<UpdateInfo>, String> {
+                let response = agent.get(&manifest_url).call().map_err(|error| format!("无法连接更新服务器：{error}"))?;
+                let info: UpdateInfo = response.into_json().map_err(|error| format!("更新清单格式无效：{error}"))?;
+                let latest = parse_version(&info.version).ok_or_else(|| "更新清单版本号无效。".to_owned())?;
+                let current = parse_version(env!("CARGO_PKG_VERSION")).unwrap_or((0, 0, 0));
+                if latest <= current {
+                    return Ok(None);
+                }
+                if info.url.trim().is_empty() || info.sha256.trim().len() < 32 {
+                    return Err("更新清单缺少下载地址或校验值。".to_owned());
+                }
+                Ok(Some(info))
+            })();
+            match result {
+                Ok(Some(info)) => {
+                    let _ = tx.send(UpdateEvent::Available(info));
+                }
+                Ok(None) => {
+                    let _ = tx.send(UpdateEvent::UpToDate);
+                }
+                Err(_) => {
+                    let _ = tx.send(UpdateEvent::CheckFailed);
+                }
+            }
+        });
+    }
+
+    fn start_update_download(&mut self) {
+        let Some(info) = self.update_info.clone() else { return };
+        let (tx, rx) = channel();
+        self.update_rx = Some(rx);
+        self.update_phase = UpdatePhase::Downloading { received: 0, total: info.size };
+        std::thread::spawn(move || {
+            let result = (|| -> Result<PathBuf, String> {
+                let url = info.url.trim();
+                if !(url.starts_with("https://")
+                    || url.starts_with("http://127.0.0.1")
+                    || url.starts_with("http://localhost"))
+                {
+                    return Err("更新下载地址不是 HTTPS。".to_owned());
+                }
+                let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(180)).build();
+                let response = agent.get(url).call().map_err(|error| format!("无法下载更新包：{error}"))?;
+                let total = response
+                    .header("Content-Length")
+                    .and_then(|value| value.parse::<u64>().ok())
+                    .filter(|value| *value > 0)
+                    .unwrap_or(info.size);
+                let mut reader = response.into_reader();
+                let mut data = Vec::with_capacity(total.min(16 * 1024 * 1024) as usize);
+                let mut buffer = [0u8; 64 * 1024];
+                loop {
+                    let count = reader.read(&mut buffer).map_err(|error| format!("读取更新包失败：{error}"))?;
+                    if count == 0 {
+                        break;
+                    }
+                    data.extend_from_slice(&buffer[..count]);
+                    let _ = tx.send(UpdateEvent::Progress(data.len() as u64, total));
+                }
+                let _ = tx.send(UpdateEvent::Verifying);
+                if total > 0 && data.len() as u64 != total {
+                    return Err("更新包大小不匹配。".to_owned());
+                }
+                let digest = format!("{:x}", Sha256::digest(&data));
+                if digest != normalize_sha(&info.sha256) {
+                    return Err("更新包 SHA-256 校验失败。".to_owned());
+                }
+                std::thread::sleep(Duration::from_millis(180));
+                let dir = prepare_update_dir()?;
+                let safe_version: String = info.version.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '.' || *c == '-').collect();
+                let path = dir.join(format!("CodeZeroCompanion-{safe_version}.exe"));
+                fs::write(&path, &data).map_err(|error| format!("无法保存更新包：{error}"))?;
+                Ok(path)
+            })();
+            match result {
+                Ok(path) => {
+                    let _ = tx.send(UpdateEvent::Ready(path));
+                }
+                Err(error) => {
+                    let _ = tx.send(UpdateEvent::Failed(error));
+                }
+            }
+        });
+    }
+
+    fn poll_update(&mut self, ctx: &egui::Context) {
+        if let Some(until) = self.post_update_until {
+            if Instant::now() >= until {
+                self.post_update_until = None;
+            }
+        }
+        if !self.update_check_started && self.post_update_until.is_none() {
+            self.start_update_check();
+        }
+        let mut events = Vec::new();
+        if let Some(rx) = &self.update_rx {
+            while let Ok(event) = rx.try_recv() {
+                events.push(event);
+            }
+        }
+        for event in events {
+            match event {
+                UpdateEvent::Available(info) => {
+                    if matches!(self.update_phase, UpdatePhase::Checking) {
+                        self.update_info = Some(info);
+                        self.update_phase = UpdatePhase::Available;
+                        ctx.request_repaint();
+                    }
+                }
+                UpdateEvent::UpToDate | UpdateEvent::CheckFailed => {
+                    if matches!(self.update_phase, UpdatePhase::Checking) {
+                        self.update_phase = UpdatePhase::Hidden;
+                    }
+                }
+                UpdateEvent::Progress(received, total) => {
+                    self.update_phase = UpdatePhase::Downloading { received, total };
+                    ctx.request_repaint();
+                }
+                UpdateEvent::Verifying => {
+                    self.update_phase = UpdatePhase::Verifying;
+                    ctx.request_repaint();
+                }
+                UpdateEvent::Ready(path) => {
+                    self.update_ready_path = Some(path);
+                    self.update_phase = UpdatePhase::Applying;
+                    self.update_ready_at = Some(Instant::now() + Duration::from_millis(850));
+                    ctx.request_repaint();
+                }
+                UpdateEvent::Failed(error) => {
+                    self.update_phase = UpdatePhase::Error(error);
+                    ctx.request_repaint();
+                }
+            }
+        }
+        if matches!(self.update_phase, UpdatePhase::Applying) {
+            if self.update_ready_at.map(|at| Instant::now() >= at).unwrap_or(false) {
+                self.spawn_updater_and_close(ctx);
+            }
+        }
+    }
+
+    fn spawn_updater_and_close(&mut self, ctx: &egui::Context) {
+        if self.update_ready_path.is_none() {
+            self.update_phase = UpdatePhase::Error("更新包尚未准备好，请重试。".to_owned());
+            return;
+        }
+        let Some(info) = self.update_info.clone() else {
+            self.update_phase = UpdatePhase::Error("更新信息丢失，请重试。".to_owned());
+            return;
+        };
+        let Some(new_path) = self.update_ready_path.clone() else { return };
+        let target = match std::env::current_exe() {
+            Ok(path) => path,
+            Err(error) => {
+                self.update_phase = UpdatePhase::Error(format!("无法定位当前程序：{error}"));
+                return;
+            }
+        };
+        let Some(parent) = new_path.parent() else {
+            self.update_phase = UpdatePhase::Error("更新文件路径无效。".to_owned());
+            return;
+        };
+        let helper = parent.join("CodeZeroCompanion-updater.exe");
+        if let Err(error) = fs::copy(&target, &helper) {
+            self.update_phase = UpdatePhase::Error(format!("无法准备更新程序：{error}"));
+            return;
+        }
+        let mut command = std::process::Command::new(&helper);
+        command
+            .arg("--apply-update")
+            .arg(&target)
+            .arg(&new_path)
+            .arg(std::process::id().to_string())
+            .arg(normalize_sha(&info.sha256));
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            command.creation_flags(0x0800_0000);
+        }
+        match command.spawn() {
+            Ok(_) => {
+                ctx.send_viewport_cmd(ViewportCommand::Close);
+            }
+            Err(error) => {
+                self.update_phase = UpdatePhase::Error(format!("无法启动更新程序：{error}"));
+            }
+        }
+    }
+
+    fn update_overlay(&mut self, ctx: &egui::Context) {
+        if let Some(until) = self.post_update_until {
+            if Instant::now() < until {
+                self.post_update_overlay(ctx, until);
+                return;
+            }
+        }
+        let visible = matches!(
+            self.update_phase,
+            UpdatePhase::Available | UpdatePhase::Downloading { .. } | UpdatePhase::Verifying | UpdatePhase::Applying | UpdatePhase::Error(_)
+        );
+        if !visible {
+            return;
+        }
+        let screen = ctx.screen_rect();
+        egui::Area::new(egui::Id::new("cz_update_backdrop"))
+            .order(egui::Order::Middle)
+            .fixed_pos(screen.min)
+            .show(ctx, |ui| {
+                let (rect, _response) = ui.allocate_exact_size(screen.size(), Sense::click_and_drag());
+                ui.painter().rect_filled(rect, 0.0, Color32::from_rgba_unmultiplied(1, 3, 4, 224));
+            });
+        let mut update_now = false;
+        let mut exit_now = false;
+        let mut retry = false;
+        egui::Window::new("cz_update_dialog")
+            .title_bar(false)
+            .order(egui::Order::Foreground)
+            .collapsible(false)
+            .resizable(false)
+            .anchor(Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .frame(egui::Frame::none().fill(Color32::from_rgb(4, 4, 5)).stroke(Stroke::new(1.0, accent_dim())).inner_margin(egui::Margin::same(20)))
+            .show(ctx, |ui| {
+                ui.set_width(620.0);
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("CODE ZERO").font(cz_mono(13.0)).color(INK).strong());
+                    ui.label(RichText::new("// SYSTEM UPDATE").font(cz_mono(12.0)).color(FAINT));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.label(RichText::new(format!("v{} / 自动更新", env!("CARGO_PKG_VERSION"))).font(cz_mono(12.0)).color(FAINT));
+                    });
+                });
+                ui.add_space(3.0);
+                dos_rule(ui, LINE_STRONG);
+                ui.add_space(10.0);
+                match &self.update_phase {
+                    UpdatePhase::Available => {
+                        let info = self.update_info.clone().unwrap_or(UpdateInfo { version: "?".to_owned(), notes: String::new(), url: String::new(), sha256: String::new(), size: 0 });
+                        ui.label(RichText::new("发现新版本").font(cz_mono(26.0)).color(accent()).strong());
+                        ui.add_space(3.0);
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("当前").font(cz_mono(12.0)).color(FAINT));
+                            ui.label(RichText::new(format!("v{}", env!("CARGO_PKG_VERSION"))).font(cz_mono(12.0)).color(MUTED));
+                            ui.add_space(10.0);
+                            ui.label(RichText::new("→").font(cz_mono(12.0)).color(FAINT));
+                            ui.add_space(10.0);
+                            ui.label(RichText::new(format!("v{}", info.version.trim_start_matches('v'))).font(cz_mono(15.0)).color(accent()).strong());
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                if info.size > 0 { ui.label(RichText::new(format_size(info.size)).font(cz_mono(12.0)).color(FAINT)); }
+                            });
+                        });
+                        ui.add_space(8.0);
+                        if !info.notes.trim().is_empty() {
+                            for line in info.notes.lines().take(5) {
+                                ui.label(RichText::new(line).font(cz_mono(12.0)).color(MUTED));
+                            }
+                        }
+                        ui.add_space(12.0);
+                        ui.horizontal(|ui| {
+                            if dos_action_button(ui, "[ 立即更新 ]", true).clicked() {
+                                update_now = true;
+                            }
+                            ui.add_space(10.0);
+                            if flat_button(ui, "[ 退出程序 ]", MUTED).clicked() {
+                                exit_now = true;
+                            }
+                        });
+                        ui.add_space(7.0);
+                        ui.label(RichText::new("不更新将退出程序；当前版本无法继续使用。", ).font(cz_mono(12.0)).color(amber()));
+                    }
+                    UpdatePhase::Downloading { received, total } => {
+                        let total = (*total).max(*received).max(1);
+                        let progress = (*received as f32 / total as f32).clamp(0.0, 1.0);
+                        ui.label(RichText::new("正在获取更新包").font(cz_mono(24.0)).color(accent()).strong());
+                        ui.add_space(4.0);
+                        ui.label(RichText::new(format!("v{} // {}", self.update_info.as_ref().map(|i| i.version.clone()).unwrap_or_default(), "A:\\CZ\\UPDATE> DOWNLOAD")).font(cz_mono(12.0)).color(FAINT));
+                        ui.add_space(12.0);
+                        update_progress_bar(ui, progress, &format!("{} / {}", format_size(*received), format_size(total)));
+                        ui.add_space(10.0);
+                        ui.label(RichText::new(format!("[ {} ] 建立更新通道 ........ 完成", spinner(ui))).font(cz_mono(12.0)).color(MUTED));
+                        ui.label(RichText::new(format!("[ {} ] 接收更新包 ........ {:>3}%", spinner(ui), (progress * 100.0).round() as i32)).font(cz_mono(12.0)).color(accent()));
+                        ui.label(RichText::new("[ - ] SHA-256 校验 ........ 等待").font(cz_mono(12.0)).color(FAINT));
+                        ui.label(RichText::new("[ - ] 替换程序 ........ 等待").font(cz_mono(12.0)).color(FAINT));
+                    }
+                    UpdatePhase::Verifying => {
+                        ui.label(RichText::new("正在校验更新包").font(cz_mono(24.0)).color(accent()).strong());
+                        ui.add_space(6.0);
+                        update_progress_bar(ui, 1.0, "SHA-256 / VERIFY");
+                        ui.add_space(10.0);
+                        ui.label(RichText::new("[ OK ] 建立更新通道").font(cz_mono(12.0)).color(MUTED));
+                        ui.label(RichText::new("[ OK ] 接收更新包").font(cz_mono(12.0)).color(MUTED));
+                        ui.label(RichText::new("[ .. ] SHA-256 校验").font(cz_mono(12.0)).color(accent()));
+                    }
+                    UpdatePhase::Applying => {
+                        ui.label(RichText::new("更新已就绪，正在重启").font(cz_mono(24.0)).color(accent()).strong());
+                        ui.add_space(6.0);
+                        update_progress_bar(ui, 1.0, "INSTALL / VERIFY");
+                        ui.add_space(10.0);
+                        ui.label(RichText::new("[ OK ] 下载完成").font(cz_mono(12.0)).color(MUTED));
+                        ui.label(RichText::new("[ OK ] SHA-256 校验通过").font(cz_mono(12.0)).color(MUTED));
+                        ui.label(RichText::new(format!("[ {} ] 正在替换程序并重启终端...", spinner(ui))).font(cz_mono(12.0)).color(accent()));
+                        ui.label(RichText::new("旧文件会被备份替换，窗口即将关闭。").font(cz_mono(12.0)).color(FAINT));
+                    }
+                    UpdatePhase::Error(error) => {
+                        ui.label(RichText::new("更新失败").font(cz_mono(24.0)).color(SIGNAL).strong());
+                        ui.add_space(5.0);
+                        ui.label(RichText::new(error).font(cz_mono(12.0)).color(amber()));
+                        ui.add_space(12.0);
+                        ui.horizontal(|ui| {
+                            if dos_action_button(ui, "[ 重试下载 ]", true).clicked() { retry = true; }
+                            ui.add_space(10.0);
+                            if flat_button(ui, "[ 退出程序 ]", MUTED).clicked() { exit_now = true; }
+                        });
+                    }
+                    _ => {}
+                }
+                ui.add_space(8.0);
+                ui.label(RichText::new("A:\\CZ\\UPDATE> _",).font(cz_mono(12.0)).color(FAINT));
+            });
+        if update_now {
+            self.start_update_download();
+        }
+        if retry {
+            self.start_update_download();
+        }
+        if exit_now {
+            ctx.send_viewport_cmd(ViewportCommand::Close);
+        }
+    }
+
+    fn post_update_overlay(&self, ctx: &egui::Context, until: Instant) {
+        let screen = ctx.screen_rect();
+        egui::Area::new(egui::Id::new("cz_post_update_backdrop"))
+            .order(egui::Order::Middle)
+            .fixed_pos(screen.min)
+            .show(ctx, |ui| {
+                let (rect, _response) = ui.allocate_exact_size(screen.size(), Sense::click_and_drag());
+                ui.painter().rect_filled(rect, 0.0, Color32::from_rgba_unmultiplied(1, 3, 4, 224));
+            });
+        let left = until.saturating_duration_since(Instant::now());
+        let progress = (1.0 - left.as_millis() as f32 / 2400.0).clamp(0.0, 1.0);
+        egui::Window::new("cz_post_update_dialog")
+            .title_bar(false)
+            .order(egui::Order::Foreground)
+            .collapsible(false)
+            .resizable(false)
+            .anchor(Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .frame(egui::Frame::none().fill(Color32::from_rgb(4, 4, 5)).stroke(Stroke::new(1.0, accent_dim())).inner_margin(egui::Margin::same(20)))
+            .show(ctx, |ui| {
+                ui.set_width(560.0);
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("CODE ZERO").font(cz_mono(13.0)).color(INK).strong());
+                    ui.label(RichText::new("// SYSTEM UPDATED").font(cz_mono(12.0)).color(FAINT));
+                });
+                ui.add_space(3.0);
+                dos_rule(ui, LINE_STRONG);
+                ui.add_space(12.0);
+                ui.label(RichText::new("更新完成").font(cz_mono(28.0)).color(accent()).strong());
+                ui.add_space(3.0);
+                ui.label(RichText::new(format!("现场终端已更新到 v{}。", env!("CARGO_PKG_VERSION"))).font(cz_mono(12.0)).color(MUTED));
+                ui.add_space(12.0);
+                update_progress_bar(ui, 1.0, "SYSTEM / READY");
+                ui.add_space(10.0);
+                ui.label(RichText::new("[ OK ] 旧版本文件已替换").font(cz_mono(12.0)).color(MUTED));
+                ui.label(RichText::new("[ OK ] SHA-256 校验通过").font(cz_mono(12.0)).color(MUTED));
+                ui.label(RichText::new("[ OK ] 新终端已重新启动").font(cz_mono(12.0)).color(accent()));
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("A:\\CZ\\BOOT> _").font(cz_mono(12.0)).color(FAINT));
+                    update_scan(ui, progress);
+                });
+            });
     }
 
     fn handle_window_resize(&mut self, ctx: &egui::Context) {
@@ -3895,6 +4328,83 @@ fn dos_rule(ui: &mut egui::Ui, color: Color32) {
     ui.painter().text(rect.right_center(), Align2::RIGHT_CENTER, "+", cz_mono(14.0), color);
 }
 
+fn parse_version(value: &str) -> Option<(u32, u32, u32)> {
+    let mut parts = value.trim().trim_start_matches('v').split('.');
+    let major = parts.next()?.parse().ok()?;
+    let minor = parts.next()?.parse().ok()?;
+    let patch = parts.next().unwrap_or("0").parse().ok()?;
+    Some((major, minor, patch))
+}
+
+fn normalize_sha(value: &str) -> String {
+    value.trim().trim_start_matches("sha256:").to_ascii_lowercase()
+}
+
+fn prepare_update_dir() -> Result<PathBuf, String> {
+    let candidates = [
+        std::env::temp_dir().join("CodeZeroCompanion-update"),
+        config_dir().join("updates"),
+        std::env::temp_dir().join("CodeZeroCompanion-update-fallback"),
+        std::env::current_exe().ok().and_then(|path| path.parent().map(|parent| parent.join(".codezero-update"))).unwrap_or_else(|| std::env::temp_dir().join("CodeZeroCompanion-update-exe")),
+    ];
+    let mut last_error = String::from("没有可用的更新目录。");
+    for dir in candidates {
+        match fs::create_dir_all(&dir) {
+            Ok(()) => {
+                let probe = dir.join(".write-probe");
+                match fs::write(&probe, b"ok") {
+                    Ok(()) => {
+                        let _ = fs::remove_file(&probe);
+                        return Ok(dir);
+                    }
+                    Err(error) => last_error = format!("无法写入更新目录：{error}"),
+                }
+            }
+            Err(error) => last_error = format!("无法创建更新目录：{error}"),
+        }
+    }
+    Err(last_error)
+}
+
+fn format_size(bytes: u64) -> String {
+    if bytes >= 1024 * 1024 {
+        format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
+    } else if bytes >= 1024 {
+        format!("{:.1} KB", bytes as f64 / 1024.0)
+    } else {
+        format!("{bytes} B")
+    }
+}
+
+fn spinner(ui: &egui::Ui) -> &'static str {
+    let time = ui.input(|input| input.time) as usize;
+    ["|", "/", "-", "\\"][time / 4 % 4]
+}
+
+fn update_progress_bar(ui: &mut egui::Ui, fraction: f32, label: &str) {
+    let width = ui.available_width();
+    let (rect, _response) = ui.allocate_exact_size(egui::vec2(width, 24.0), Sense::hover());
+    let fraction = fraction.clamp(0.0, 1.0);
+    let painter = ui.painter();
+    painter.rect_filled(rect, 0.0, Color32::from_rgb(3, 3, 4));
+    painter.rect_stroke(rect, 0.0, Stroke::new(1.0, LINE_STRONG), egui::StrokeKind::Inside);
+    let fill = Rect::from_min_max(rect.min, egui::pos2(rect.left() + rect.width() * fraction, rect.bottom()));
+    painter.rect_filled(fill.shrink(2.0), 0.0, Color32::from_rgba_unmultiplied(accent().r(), accent().g(), accent().b(), 42));
+    let scan = rect.left() + rect.width() * ((ui.input(|input| input.time) as f32 * 0.28).fract());
+    painter.line_segment([egui::pos2(scan, rect.top() + 2.0), egui::pos2(scan, rect.bottom() - 2.0)], Stroke::new(1.0, Color32::from_rgba_unmultiplied(accent().r(), accent().g(), accent().b(), 90)));
+    painter.text(rect.left_center() + egui::vec2(10.0, 0.0), Align2::LEFT_CENTER, label, cz_mono(12.0), INK_SOFT);
+    painter.text(rect.right_center() - egui::vec2(10.0, 0.0), Align2::RIGHT_CENTER, format!("{:>3}%", (fraction * 100.0).round() as i32), cz_mono(12.0), accent());
+}
+
+fn update_scan(ui: &mut egui::Ui, progress: f32) {
+    let width = ui.available_width().max(80.0);
+    let (rect, _response) = ui.allocate_exact_size(egui::vec2(width, 8.0), Sense::hover());
+    let painter = ui.painter();
+    painter.rect_filled(rect, 0.0, Color32::from_rgba_unmultiplied(255, 255, 255, 5));
+    let x = rect.left() + rect.width() * progress.clamp(0.0, 1.0);
+    painter.line_segment([egui::pos2(rect.left(), rect.center().y), egui::pos2(x, rect.center().y)], Stroke::new(1.0, accent_dim()));
+}
+
 fn dos_action_button(ui: &mut egui::Ui, label: &str, enabled: bool) -> egui::Response {
     let size = egui::vec2(126.0, 30.0);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
@@ -4311,6 +4821,7 @@ impl eframe::App for CompanionApp {
         self.poll_actions();
         self.poll_tray(ctx);
         self.poll_sse();
+        self.poll_update(ctx);
         self.enforce_min_window(ctx);
         self.spawn_poll();
         if ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
@@ -4362,6 +4873,7 @@ impl eframe::App for CompanionApp {
                 self.link_screen(ctx);
             }
             self.auth_overlay(ctx);
+            self.update_overlay(ctx);
             paint_crt_overlay(ctx);
             paint_window_frame(ctx);
             self.handle_window_resize(ctx);
@@ -4386,6 +4898,7 @@ impl eframe::App for CompanionApp {
             }
         }
         self.notice_overlay(ctx);
+        self.update_overlay(ctx);
         paint_crt_overlay(ctx);
         paint_window_frame(ctx);
         self.handle_window_resize(ctx);
@@ -5097,7 +5610,97 @@ fn open_url(url: &str) {
     }
 }
 
+#[cfg(target_os = "windows")]
+#[link(name = "kernel32")]
+extern "system" {
+    fn OpenProcess(access: u32, inherit: i32, pid: u32) -> *mut std::ffi::c_void;
+    fn WaitForSingleObject(handle: *mut std::ffi::c_void, milliseconds: u32) -> u32;
+    fn CloseHandle(handle: *mut std::ffi::c_void) -> i32;
+}
+
+#[cfg(target_os = "windows")]
+fn run_update_helper(args: &[String]) -> ! {
+    let target = PathBuf::from(args.get(2).cloned().unwrap_or_default());
+    let new_exe = PathBuf::from(args.get(3).cloned().unwrap_or_default());
+    let pid = args.get(4).and_then(|value| value.parse::<u32>().ok()).unwrap_or(0);
+    let expected = args.get(5).cloned().unwrap_or_default();
+    if target.as_os_str().is_empty() || new_exe.as_os_str().is_empty() {
+        std::process::exit(2);
+    }
+    if pid > 0 {
+        unsafe {
+            let handle = OpenProcess(0x0010_0000, 0, pid);
+            if !handle.is_null() {
+                let _ = WaitForSingleObject(handle, 30_000);
+                let _ = CloseHandle(handle);
+            } else {
+                std::thread::sleep(Duration::from_millis(1800));
+            }
+        }
+    }
+    let result = apply_update_files(&target, &new_exe, &expected);
+    if let Err(error) = &result {
+        let log_dir = target.parent().unwrap_or_else(|| Path::new("."));
+        let _ = fs::write(log_dir.join("update-error.log"), format!("{}", error));
+    }
+    let mut command = std::process::Command::new(&target);
+    if result.is_ok() {
+        command.arg("--post-update");
+    }
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x0800_0000);
+    }
+    let _ = command.spawn();
+    std::process::exit(0);
+}
+
+#[cfg(target_os = "windows")]
+fn apply_update_files(target: &Path, new_exe: &Path, expected: &str) -> Result<(), String> {
+    let data = fs::read(new_exe).map_err(|error| format!("无法读取更新包：{error}"))?;
+    let digest = format!("{:x}", Sha256::digest(&data));
+    if digest != normalize_sha(expected) {
+        return Err("更新包校验失败。".to_owned());
+    }
+    let file_name = target.file_name().and_then(|value| value.to_str()).unwrap_or("CodeZeroCompanion.exe");
+    let backup = target.with_file_name(format!("{file_name}.old"));
+    let _ = fs::remove_file(&backup);
+    let mut moved = false;
+    for _ in 0..80 {
+        match fs::rename(target, &backup) {
+            Ok(()) => {
+                moved = true;
+                break;
+            }
+            Err(_) => std::thread::sleep(Duration::from_millis(250)),
+        }
+    }
+    if !moved {
+        return Err("无法替换旧程序文件：文件仍被占用。".to_owned());
+    }
+    let write = fs::write(target, &data);
+    if write.is_err() {
+        let _ = fs::rename(&backup, target);
+        return Err(format!("无法写入新程序：{}", write.err().map(|error| error.to_string()).unwrap_or_default()));
+    }
+    let verify = fs::read(target).map(|bytes| format!("{:x}", Sha256::digest(&bytes)) == digest).unwrap_or(false);
+    if !verify {
+        let _ = fs::rename(&backup, target);
+        return Err("新程序写入后校验失败。".to_owned());
+    }
+    let _ = fs::remove_file(&backup);
+    let _ = fs::remove_file(new_exe);
+    Ok(())
+}
+
 fn main() -> eframe::Result<()> {
+    let args: Vec<String> = std::env::args().collect();
+    #[cfg(target_os = "windows")]
+    if args.get(1).map(|value| value.as_str()) == Some("--apply-update") {
+        run_update_helper(&args);
+    }
+    let post_update = args.iter().any(|value| value == "--post-update");
     let saved = load_config();
     let mut viewport = egui::ViewportBuilder::default()
         .with_inner_size(saved.window_size.map(|[w, h]| [w.max(MIN_WINDOW_WIDTH), h.max(MIN_WINDOW_HEIGHT)]).unwrap_or([1180.0, 820.0]))
@@ -5123,7 +5726,7 @@ fn main() -> eframe::Result<()> {
     let result = eframe::run_native(
         "CODE ZERO / 现场终端",
         options,
-        Box::new(|cc| Ok(Box::new(CompanionApp::new(cc)))),
+        Box::new(move |cc| Ok(Box::new(CompanionApp::new(cc, post_update)))),
     );
     if let Err(error) = &result {
         let _ = fs::write(
