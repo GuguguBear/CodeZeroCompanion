@@ -23,6 +23,8 @@ use regex::Regex;
 use sha2::{Digest, Sha256};
 use serde::{Deserialize, Serialize};
 
+mod neural_ui;
+
 const BG: Color32 = Color32::from_rgb(5, 6, 7);
 const BG_DEEP: Color32 = Color32::from_rgb(3, 3, 4);
 const PANEL: Color32 = Color32::from_rgb(10, 10, 11);
@@ -344,6 +346,8 @@ struct Config {
     window_pos: Option<[f32; 2]>,
     #[serde(default)]
     window_maximized: bool,
+    #[serde(default = "default_true")]
+    neural_ui: bool,
 }
 
 fn default_true() -> bool { true }
@@ -368,6 +372,7 @@ impl Default for Config {
             window_size: None,
             window_pos: None,
             window_maximized: false,
+            neural_ui: true,
         }
     }
 }
@@ -989,9 +994,29 @@ impl CompanionApi {
         self.send(self.agent.post(&url), Some(serde_json::json!({ "token": self.token })))
     }
 
+    fn sync_identity(&self, game_geid: &str) -> Result<serde_json::Value, String> {
+        let url = format!("{}/api/companion/identity", self.base);
+        self.send(self.agent.post(&url), Some(serde_json::json!({ "playerGeid": game_geid })))
+    }
+
     fn dashboard(&self) -> Result<serde_json::Value, String> {
         let url = format!("{}/api/dashboard", self.base);
         self.send(self.agent.get(&url), None)
+    }
+
+    fn market(&self) -> Result<serde_json::Value, String> {
+        let url = format!("{}/api/market", self.base);
+        self.send(self.agent.get(&url), None)
+    }
+
+    fn notifications(&self) -> Result<serde_json::Value, String> {
+        let url = format!("{}/api/notifications", self.base);
+        self.send(self.agent.get(&url), None)
+    }
+
+    fn set_duty(&self, availability: &str) -> Result<serde_json::Value, String> {
+        let url = format!("{}/api/me/availability", self.base);
+        self.send(self.agent.patch(&url), Some(serde_json::json!({ "availability": availability })))
     }
 
     fn create_beacon(&self, body: serde_json::Value) -> Result<serde_json::Value, String> {
@@ -1120,6 +1145,7 @@ enum AuthPhase {
 struct AuthOutcome {
     user: serde_json::Value,
     dashboard: serde_json::Value,
+    game_geid: Option<String>,
 }
 
 struct BeaconDraft {
@@ -1177,6 +1203,7 @@ enum PendingAction {
     Rate,
     Cancel,
     Handover,
+    Duty,
 }
 
 struct Notice {
@@ -1245,6 +1272,12 @@ struct CompanionApp {
     entrance_started: Option<Instant>,
     linked: bool,
     dashboard: Option<serde_json::Value>,
+    market: Option<serde_json::Value>,
+    notifications: Option<serde_json::Value>,
+    social_rx: Option<Receiver<Result<(serde_json::Value, serde_json::Value), String>>>,
+    social_started: Instant,
+    social_inflight: bool,
+    last_pulse: Option<(Instant, Color32)>,
     poll_rx: Option<Receiver<Result<serde_json::Value, String>>>,
     poll_started: Instant,
     poll_inflight: bool,
@@ -1307,6 +1340,8 @@ struct CompanionApp {
 
 impl CompanionApp {
     fn new(cc: &eframe::CreationContext<'_>, post_update: bool) -> Self {
+        #[cfg(target_os = "windows")]
+        disable_dwm_transitions(cc);
         let config = load_config();
         set_active_palette(config.theme);
         set_global_font_scale(config.font_scale);
@@ -1373,6 +1408,12 @@ impl CompanionApp {
             entrance_started: None,
             linked: false,
             dashboard: None,
+            market: None,
+            notifications: None,
+            social_rx: None,
+            social_started: Instant::now() - Duration::from_secs(60),
+            social_inflight: false,
+            last_pulse: None,
             poll_rx: None,
             poll_started: Instant::now(),
             poll_inflight: false,
@@ -1454,13 +1495,24 @@ impl CompanionApp {
                     let mut parts = message.text.splitn(2, '|');
                     let handle = parts.next().unwrap_or("unknown").to_owned();
                     let geid = parts.next().unwrap_or("").to_owned();
-                    if self.player.as_deref() != Some(handle.as_str()) {
+                    let handle_changed = self.player.as_deref() != Some(handle.as_str());
+                    let geid_changed = self.player_geid.as_deref() != Some(geid.as_str());
+                    if handle_changed || geid_changed {
                         self.player = Some(handle.clone());
-                        self.player_geid = Some(geid);
-                        self.push_event(
-                            EventLevel::Good,
-                            format!("RSI 链路 / 已识别本机玩家 {}", handle),
-                        );
+                        self.player_geid = Some(geid.clone());
+                        if handle_changed {
+                            self.push_event(
+                                EventLevel::Good,
+                                format!("RSI 链路 / 已识别本机玩家 {}", handle),
+                            );
+                        }
+                        if !geid.is_empty() && !self.api.token.is_empty() {
+                            let api = self.api.clone();
+                            let sync_geid = geid.clone();
+                            std::thread::spawn(move || {
+                                let _ = api.sync_identity(&sync_geid);
+                            });
+                        }
                     }
                 }
                 LogKind::Status => {
@@ -1698,7 +1750,8 @@ impl CompanionApp {
             let result = api.auth().and_then(|value| {
                 let user = value.get("user").cloned().ok_or_else(|| "认证响应缺少用户信息。".to_owned())?;
                 let dashboard = value.get("dashboard").cloned().ok_or_else(|| "认证响应缺少网络状态。".to_owned())?;
-                Ok(AuthOutcome { user, dashboard })
+                let game_geid = user.get("gameGeid").and_then(|value| value.as_str()).map(str::trim).filter(|value| !value.is_empty()).map(str::to_owned);
+                Ok(AuthOutcome { user, dashboard, game_geid })
             });
             let _ = tx.send(result);
         });
@@ -1717,6 +1770,9 @@ impl CompanionApp {
                 self.auth_phase = AuthPhase::Granted;
                 self.auth_error = None;
                 if self.sound_enabled { play_sound(SoundCue::Good); }
+                if self.player_geid.is_none() {
+                    self.player_geid = outcome.game_geid.clone();
+                }
                 self.entrance_started = Some(Instant::now());
                 self.dashboard = Some(outcome.dashboard.clone());
                 self.apply_dashboard(outcome.dashboard, false);
@@ -1799,6 +1855,71 @@ impl CompanionApp {
                 self.poll_started = Instant::now() - Duration::from_secs(3);
             }
         }
+    }
+
+    fn poll_social(&mut self) {
+        let Some(rx) = &self.social_rx else { return };
+        match rx.try_recv() {
+            Ok(Ok((market, notifications))) => {
+                self.market = Some(market);
+                self.notifications = Some(notifications);
+                self.social_rx = None;
+                self.social_inflight = false;
+                self.social_started = Instant::now();
+            }
+            Ok(Err(_)) => {
+                self.social_rx = None;
+                self.social_inflight = false;
+                self.social_started = Instant::now();
+            }
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                self.social_rx = None;
+                self.social_inflight = false;
+                self.social_started = Instant::now();
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => {}
+        }
+    }
+
+    fn spawn_social_poll(&mut self) {
+        if !self.linked || self.social_inflight || self.social_rx.is_some() { return; }
+        if self.social_started.elapsed() < Duration::from_secs(35) { return; }
+        self.social_inflight = true;
+        self.social_started = Instant::now();
+        let api = self.api.clone();
+        let (tx, rx) = channel();
+        self.social_rx = Some(rx);
+        std::thread::spawn(move || {
+            let market = api.market();
+            let notifications = api.notifications();
+            match (market, notifications) {
+                (Ok(market), Ok(notifications)) => { let _ = tx.send(Ok((market, notifications))); }
+                (Ok(market), Err(_)) => { let _ = tx.send(Ok((market, serde_json::json!({ "notifications": [], "unreadCount": 0 })))); }
+                (Err(error), _) => { let _ = tx.send(Err(error)); }
+            }
+        });
+    }
+
+    fn toggle_duty(&mut self) {
+        if self.action_busy { return; }
+        let availability = self.dashboard.as_ref()
+            .and_then(|value| value.get("user"))
+            .and_then(|value| value.get("availability"))
+            .and_then(|value| value.as_str())
+            .unwrap_or("off_duty");
+        let target = if availability == "on_call" { "off_duty" } else { "on_call" };
+        self.action_busy = true;
+        self.action_error = None;
+        self.pending_action = Some(PendingAction::Duty);
+        let api = self.api.clone();
+        let (tx, rx) = channel();
+        self.action_rx = Some(rx);
+        std::thread::spawn(move || {
+            let result = api.set_duty(target).map(|value| {
+                value.get("message").and_then(|value| value.as_str()).unwrap_or(if target == "on_call" { "已进入值班序列。" } else { "已结束本轮值班。" }).to_owned()
+            });
+            let _ = tx.send(result);
+        });
     }
 
     fn spawn_poll(&mut self) {
@@ -1934,6 +2055,7 @@ impl CompanionApp {
         if self.notices.len() > 3 {
             self.notices.remove(0);
         }
+        self.last_pulse = Some((Instant::now(), color));
     }
 
     fn accept_beacon(&mut self, id: String) {
@@ -2082,12 +2204,16 @@ impl CompanionApp {
                     self.handover_target = None;
                     self.handover_reason.clear();
                 }
+                if matches!(action, Some(PendingAction::Duty)) {
+                    self.social_started = Instant::now() - Duration::from_secs(40);
+                }
                 let (zh, en, ja, ko) = match action {
                     Some(PendingAction::Accept) => ("救援契约已建立", "RESCUE LINKED", "救助契約を締結", "구조 계약 체결"),
                     Some(PendingAction::Complete) => ("救援已完成", "RESCUE COMPLETE", "救助完了", "구조 완료"),
                     Some(PendingAction::Rate) => ("评价已提交", "RATING RECEIVED", "評価を送信", "평가 제출됨"),
                     Some(PendingAction::Cancel) => ("信标已关闭", "BEACON CLOSED", "ビーコン終了", "비컨 종료"),
                     Some(PendingAction::Handover) => ("交接申请已提交", "HANDOVER REQUESTED", "引き継ぎ申請", "인계 요청"),
+                    Some(PendingAction::Duty) => ("值班状态已更新", "DUTY STATUS UPDATED", "当番状態を更新", "근무 상태 변경"),
                     _ => ("请求已接入网络", "REQUEST TRANSMITTED", "要請を送信", "요청 전송됨"),
                 };
                 self.push_event(EventLevel::Good, format!("操作 / {message}"));
@@ -3114,82 +3240,138 @@ impl CompanionApp {
         if !self.show_request { return; }
         self.mission_backdrop(ctx);
         let screen = ctx.screen_rect();
+        let open = ctx.animate_bool_with_time(egui::Id::new("cz_request_composer_open"), true, 0.24);
+        let now = ctx.input(|input| input.time);
         egui::Area::new(egui::Id::new("cz_request_composer"))
             .order(egui::Order::Foreground)
             .fixed_pos(screen.min)
             .show(ctx, |ui| {
                 ui.allocate_ui_with_layout(screen.size(), Layout::top_down(Align::Center), |ui| {
-                    ui.painter().rect_filled(screen, 0.0, Color32::from_rgba_unmultiplied(2, 5, 7, 40));
-                    ui.add_space(24.0);
-                    egui::Frame::none()
+                    ui.painter().rect_filled(screen, 0.0, Color32::from_rgba_unmultiplied(2, 5, 7, (42.0 * open) as u8));
+                    ui.add_space(16.0 + (1.0 - open) * 20.0);
+                    let panel = egui::Frame::none()
                         .fill(PANEL_DEEP)
                         .stroke(Stroke::new(1.0, accent_dim()))
-                        .inner_margin(egui::Margin::same(18))
                         .show(ui, |ui| {
-                            ui.set_width(560.0);
-                            ui.horizontal(|ui| {
-                                cz_med_cross(ui, cyan());
-                                ui.label(RichText::new("发布医疗求援").font(cz_mono(14.0)).color(accent()).strong());
-                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                    if ui.button(RichText::new("关闭").font(cz_mono(12.0)).color(MUTED)).clicked() {
-                                        self.show_request = false;
+                            ui.set_width(640.0);
+                            let header = egui::Frame::none()
+                                .fill(Color32::from_rgba_unmultiplied(7, 14, 17, 235))
+                                .inner_margin(egui::Margin::symmetric(18, 13))
+                                .show(ui, |ui| {
+                                    ui.horizontal(|ui| {
+                                        cz_med_cross(ui, cyan());
+                                        ui.add_space(4.0);
+                                        ui.vertical(|ui| {
+                                            ui.label(RichText::new("发布医疗求援").font(cz_mono(15.0)).color(INK).strong());
+                                            ui.label(RichText::new("DISTRESS REQUEST / PRIORITY CHANNEL").font(cz_mono(12.0)).color(FAINT));
+                                        });
+                                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                            if ui.add(egui::Button::new(RichText::new("×").font(cz_mono(17.0)).color(MUTED)).frame(false)).clicked() {
+                                                self.show_request = false;
+                                            }
+                                            ui.add_space(8.0);
+                                            ui.label(RichText::new("LIVE").font(cz_mono(12.0)).color(accent_dim()));
+                                            ui.label(RichText::new("●").font(cz_mono(12.0)).color(accent()));
+                                        });
+                                    });
+                                });
+                            ui.painter().line_segment(
+                                [egui::pos2(header.response.rect.left(), header.response.rect.bottom()), egui::pos2(header.response.rect.right(), header.response.rect.bottom())],
+                                Stroke::new(1.0, LINE),
+                            );
+                            egui::Frame::none()
+                                .inner_margin(egui::Margin::symmetric(20, 14))
+                                .show(ui, |ui| {
+                                    ui.horizontal(|ui| {
+                                        ui.label(RichText::new("01 / LOCATION").font(cz_mono(12.0)).color(accent_dim()));
+                                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                            ui.label(RichText::new("SECURE CHANNEL / 只读游戏日志").font(cz_mono(12.0)).color(FAINT));
+                                        });
+                                    });
+                                    ui.add_space(8.0);
+                                    ui.horizontal(|ui| {
+                                        ui.vertical(|ui| {
+                                            ui.label(RichText::new("星系").font(cz_mono(12.0)).color(FAINT));
+                                            ui.add(egui::TextEdit::singleline(&mut self.draft.system).desired_width(190.0).font(cz_mono(12.0)));
+                                        });
+                                        ui.add_space(14.0);
+                                        ui.vertical(|ui| {
+                                            ui.label(RichText::new("精确位置").font(cz_mono(12.0)).color(FAINT));
+                                            let location_response = ui.add(egui::TextEdit::singleline(&mut self.draft.location).desired_width(380.0).font(cz_mono(12.0)).hint_text("输入精确位置，例如 十字军 · 奥里森平台"));
+                                            if self.request_focus_location {
+                                                location_response.request_focus();
+                                                self.request_focus_location = false;
+                                            }
+                                        });
+                                    });
+                                    ui.add_space(13.0);
+                                    ui.label(RichText::new("危急等级 / SEVERITY").font(cz_mono(12.0)).color(FAINT));
+                                    ui.add_space(5.0);
+                                    ui.horizontal(|ui| {
+                                        let mut next_severity: Option<String> = None;
+                                        for (index, (value, label, color)) in [("critical", "危急", danger()), ("urgent", "紧急", amber()), ("standard", "常规", accent())].into_iter().enumerate() {
+                                            let selected = self.draft.severity == value;
+                                            let fill = if selected { Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 26) } else { Color32::from_rgba_unmultiplied(188, 216, 214, 6) };
+                                            let stroke = if selected { Stroke::new(1.0, color) } else { Stroke::new(1.0, LINE) };
+                                            let button = egui::Button::new(RichText::new(format!("0{}  {}", index + 1, label)).font(cz_mono(12.0)).color(if selected { color } else { MUTED }).strong()).fill(fill).stroke(stroke).min_size(egui::vec2(186.0, 34.0));
+                                            if ui.add(button).clicked() { next_severity = Some(value.to_owned()); }
+                                        }
+                                        if let Some(value) = next_severity { self.draft.severity = value; }
+                                    });
+                                    ui.add_space(13.0);
+                                    ui.label(RichText::new("请求标题 / SUBJECT").font(cz_mono(12.0)).color(FAINT));
+                                    ui.add(egui::TextEdit::singleline(&mut self.draft.title).desired_width(f32::INFINITY).font(cz_mono(12.0)).hint_text("例：十字军 · 氧气泄漏，需要救援"));
+                                    ui.add_space(11.0);
+                                    ui.label(RichText::new("现场情况 / SITUATION").font(cz_mono(12.0)).color(FAINT));
+                                    ui.add(egui::TextEdit::multiline(&mut self.draft.description).desired_rows(3).desired_width(f32::INFINITY).font(cz_mono(12.0)).hint_text("说明伤员人数、威胁、可用的通讯方式与安全接近路径。至少 10 字。"));
+                                    ui.add_space(12.0);
+                                    ui.horizontal(|ui| {
+                                        ui.vertical(|ui| {
+                                            ui.label(RichText::new("威胁等级").font(cz_mono(12.0)).color(FAINT));
+                                            ui.add(egui::TextEdit::singleline(&mut self.draft.threat).desired_width(150.0).font(cz_mono(12.0)));
+                                        });
+                                        ui.add_space(16.0);
+                                        ui.vertical(|ui| {
+                                            ui.label(RichText::new("受困人数").font(cz_mono(12.0)).color(FAINT));
+                                            ui.horizontal(|ui| {
+                                                let mut crew = self.draft.crew;
+                                                if cz_micro_button(ui, "−", MUTED).clicked() { crew = (crew - 1).max(1); }
+                                                ui.add(egui::DragValue::new(&mut crew).range(1..=9999).speed(1.0));
+                                                if cz_micro_button(ui, "+", MUTED).clicked() { crew = (crew + 1).min(9999); }
+                                                self.draft.crew = crew;
+                                                ui.label(RichText::new("最大 9999 人").font(cz_mono(12.0)).color(FAINT));
+                                            });
+                                        });
+                                    });
+                                    if let Some(error) = &self.action_error {
+                                        ui.add_space(5.0);
+                                        ui.label(RichText::new(format!("请求被拒绝 / {error}")).font(cz_mono(12.0)).color(SIGNAL));
                                     }
                                 });
-                            });
-                            ui.add_space(8.0);
-                            ui.horizontal(|ui| {
-                                ui.vertical(|ui| {
-                                    ui.label(RichText::new("星系").font(cz_mono(12.0)).color(FAINT));
-                                    ui.add(egui::TextEdit::singleline(&mut self.draft.system).desired_width(180.0).font(cz_mono(12.0)));
+                            egui::Frame::none()
+                                .fill(Color32::from_rgba_unmultiplied(6, 12, 15, 220))
+                                .inner_margin(egui::Margin::symmetric(20, 12))
+                                .show(ui, |ui| {
+                                    ui.horizontal(|ui| {
+                                        ui.label(RichText::new(if self.action_busy { "正在广播求援信号..." } else { "提交后会立即广播至所有值班成员" }).font(cz_mono(12.0)).color(if self.action_busy { amber() } else { FAINT }));
+                                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                            let send = ui.add_enabled(!self.action_busy, egui::Button::new(RichText::new("发送求援").font(cz_mono(12.0)).color(BG_DEEP).strong()).fill(accent()).min_size(egui::vec2(180.0, 34.0)));
+                                            if send.clicked() { self.submit_request(); }
+                                            if ui.add(egui::Button::new(RichText::new("取消").font(cz_mono(12.0)).color(MUTED)).frame(false)).clicked() { self.show_request = false; }
+                                            if self.action_busy { ui.spinner(); }
+                                        });
+                                    });
                                 });
-                                ui.add_space(10.0);
-                                ui.vertical(|ui| {
-                                    ui.label(RichText::new("精确位置").font(cz_mono(12.0)).color(FAINT));
-                                    let location_response = ui.add(egui::TextEdit::singleline(&mut self.draft.location).desired_width(240.0).font(cz_mono(12.0)).hint_text("输入精确位置，例如 十字军 · 奥里森平台"));
-                                    if self.request_focus_location {
-                                        location_response.request_focus();
-                                        self.request_focus_location = false;
-                                    }
-                                });
-                            });
-                            ui.add_space(6.0);
-                            ui.label(RichText::new("危急等级").font(cz_mono(12.0)).color(FAINT));
-                            ui.horizontal(|ui| {
-                                for (value, label, color) in [("critical", "危急", danger()), ("urgent", "紧急", amber()), ("standard", "常规", accent())] {
-                                    if cz_micro_button(ui, label, if self.draft.severity == value { color } else { FAINT }).clicked() {
-                                        self.draft.severity = value.to_owned();
-                                    }
-                                }
-                            });
-                            ui.add_space(5.0);
-                            ui.label(RichText::new("请求标题").font(cz_mono(12.0)).color(FAINT));
-                            ui.add(egui::TextEdit::singleline(&mut self.draft.title).desired_width(f32::INFINITY).font(cz_mono(12.0)).hint_text("例：十字军 · 氧气泄漏，需要救援"));
-                            ui.add_space(5.0);
-                            ui.label(RichText::new("现场情况").font(cz_mono(12.0)).color(FAINT));
-                            ui.add(egui::TextEdit::multiline(&mut self.draft.description).desired_rows(3).desired_width(f32::INFINITY).font(cz_mono(12.0)).hint_text("说明伤员人数、威胁、可用的通讯方式与安全接近路径。至少 10 字。"));
-                            ui.add_space(5.0);
-                            ui.horizontal(|ui| {
-                                ui.label(RichText::new("威胁等级").font(cz_mono(12.0)).color(FAINT));
-                                ui.add(egui::TextEdit::singleline(&mut self.draft.threat).desired_width(80.0).font(cz_mono(12.0)));
-                                ui.add_space(12.0);
-                                ui.label(RichText::new("受困人数").font(cz_mono(12.0)).color(FAINT));
-                                ui.add(egui::DragValue::new(&mut self.draft.crew).range(1..=8).speed(0.1));
-                            });
-                            if let Some(error) = &self.action_error {
-                                ui.add_space(4.0);
-                                ui.label(RichText::new(format!("请求被拒绝 / {error}")).font(cz_mono(12.0)).color(SIGNAL));
-                            }
-                            ui.add_space(8.0);
-                            ui.horizontal(|ui| {
-                                if ui.add_enabled(!self.action_busy, egui::Button::new(RichText::new("发送求援").font(cz_mono(12.0)).color(BG_DEEP).strong()).fill(accent()).min_size(egui::vec2(180.0, 30.0))).clicked() {
-                                    self.submit_request();
-                                }
-                                if self.action_busy {
-                                    ui.spinner();
-                                    ui.label(RichText::new("发送中...").font(cz_mono(12.0)).color(amber()));
-                                }
-                            });
                         });
+                    let rect = panel.response.rect;
+                    let scan_y = rect.top() + ((now * 0.24).fract() as f32) * rect.height();
+                    ui.painter().rect_filled(egui::Rect::from_min_max(egui::pos2(rect.left(), scan_y), egui::pos2(rect.right(), scan_y + 1.0)), 0.0, Color32::from_rgba_unmultiplied(119, 244, 212, 22));
+                    let corner = 14.0;
+                    let stroke = Stroke::new(1.0, accent_dim());
+                    for (x, y, dx, dy) in [(rect.left(), rect.top(), 1.0, 1.0), (rect.right(), rect.top(), -1.0, 1.0), (rect.left(), rect.bottom(), 1.0, -1.0), (rect.right(), rect.bottom(), -1.0, -1.0)] {
+                        ui.painter().line_segment([egui::pos2(x, y), egui::pos2(x + dx * corner, y)], stroke);
+                        ui.painter().line_segment([egui::pos2(x, y), egui::pos2(x, y + dy * corner)], stroke);
+                    }
                 });
             });
     }
@@ -3811,7 +3993,11 @@ impl CompanionApp {
                 ui.add_space(2.0);
                 cz_data(ui, "玩家", self.player.clone().unwrap_or_else(|| "扫描中".to_owned()), accent());
                 cz_data(ui, "RSI", self.player.clone().unwrap_or_else(|| "—".to_owned()), INK_SOFT);
-                cz_data(ui, "游戏 ID", self.player_geid.clone().map(|v| if v.len() > 8 { format!("…{}", &v[v.len() - 8..]) } else { v }).unwrap_or_else(|| "—".to_owned()), MUTED);
+                if let Some(geid) = self.player_geid.clone().filter(|value| !value.is_empty()) {
+                    cz_data_copy(ui, "游戏 ID", &geid, MUTED);
+                } else {
+                    cz_data(ui, "游戏 ID", "—", MUTED);
+                }
                 let mode = if self.linked && !self.api.token.is_empty() { ("在线 / 手动", accent()) } else { ("本地 / 离线", amber()) };
                 cz_data(ui, "模式", mode.0.to_owned(), mode.1);
                 ui.add_space(7.0);
@@ -4529,6 +4715,18 @@ fn cz_data(ui: &mut egui::Ui, label: &str, value: impl Into<String>, color: Colo
     });
 }
 
+fn cz_data_copy(ui: &mut egui::Ui, label: &str, value: &str, color: Color32) {
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(label).font(cz_mono(12.0)).color(FAINT));
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if cz_micro_button(ui, "复制", accent_dim()).clicked() {
+                ui.ctx().copy_text(value.to_owned());
+            }
+            ui.add(egui::Label::new(RichText::new(value).font(cz_mono(12.0)).color(color)).selectable(true));
+        });
+    });
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum GlowTone {
     Neutral,
@@ -4818,12 +5016,14 @@ impl eframe::App for CompanionApp {
         self.poll_hotkeys(ctx);
         self.poll_auth();
         self.poll_dashboard();
+        self.poll_social();
         self.poll_actions();
         self.poll_tray(ctx);
         self.poll_sse();
         self.poll_update(ctx);
         self.enforce_min_window(ctx);
         self.spawn_poll();
+        self.spawn_social_poll();
         if ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
             if self.show_request { self.show_request = false; }
             else if self.brief_target.is_some() { self.brief_target = None; }
@@ -4865,27 +5065,40 @@ impl eframe::App for CompanionApp {
                 self.linked = true;
             }
         }
-        paint_background(ctx, !self.linked);
-        self.title_bar(ctx);
+        if self.config.neural_ui {
+            neural_ui::paint_neural_space(ctx);
+            self.neural_title_bar(ctx);
+        } else {
+            paint_background(ctx, !self.linked);
+            self.title_bar(ctx);
+        }
         if !self.linked {
             let auth_active = self.auth_overlay_active();
             if !auth_active || self.auth_phase == AuthPhase::Token {
-                self.link_screen(ctx);
+                if self.config.neural_ui { self.neural_link_screen(ctx); } else { self.link_screen(ctx); }
             }
             self.auth_overlay(ctx);
             self.update_overlay(ctx);
-            paint_crt_overlay(ctx);
+            if self.config.neural_ui { neural_ui::paint_neural_overlay(ctx); } else { paint_crt_overlay(ctx); }
             paint_window_frame(ctx);
             self.handle_window_resize(ctx);
             self.maybe_save_geometry(ctx);
             ctx.request_repaint_after(Duration::from_millis(if auth_active { 16 } else { 33 }));
             return;
         }
-        self.status_bar(ctx);
-        self.footer_bar(ctx);
-        self.left_rail(ctx);
-        self.right_rail(ctx);
-        self.main_console(ctx);
+        if self.config.neural_ui {
+            self.neural_status_bar(ctx);
+            self.neural_footer(ctx);
+            self.neural_left_rail(ctx);
+            self.neural_right_rail(ctx);
+            self.neural_main_console(ctx);
+        } else {
+            self.status_bar(ctx);
+            self.footer_bar(ctx);
+            self.left_rail(ctx);
+            self.right_rail(ctx);
+            self.main_console(ctx);
+        }
         if self.show_request {
             self.request_overlay(ctx);
         } else {
@@ -4899,7 +5112,7 @@ impl eframe::App for CompanionApp {
         }
         self.notice_overlay(ctx);
         self.update_overlay(ctx);
-        paint_crt_overlay(ctx);
+        if self.config.neural_ui { neural_ui::paint_neural_overlay(ctx); } else { paint_crt_overlay(ctx); }
         paint_window_frame(ctx);
         self.handle_window_resize(ctx);
         self.maybe_save_geometry(ctx);
@@ -5692,6 +5905,37 @@ fn apply_update_files(target: &Path, new_exe: &Path, expected: &str) -> Result<(
     let _ = fs::remove_file(&backup);
     let _ = fs::remove_file(new_exe);
     Ok(())
+}
+
+// Eliminate the DWM minimize/restore thumbnail animation. A borderless glow
+// window uses a low-resolution compositor snapshot for that transition, which
+// appears as a blurred, oversized frame for a few hundred milliseconds.
+#[cfg(target_os = "windows")]
+fn disable_dwm_transitions(cc: &eframe::CreationContext<'_>) {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+    #[link(name = "dwmapi")]
+    extern "system" {
+        fn DwmSetWindowAttribute(
+            hwnd: isize,
+            dw_attribute: u32,
+            pv: *const std::ffi::c_void,
+            cb: u32,
+        ) -> i32;
+    }
+
+    const DWMWA_TRANSITIONS_FORCEDISABLED: u32 = 3;
+    let Ok(handle) = cc.window_handle() else { return; };
+    let RawWindowHandle::Win32(win32) = handle.as_raw() else { return; };
+    let enabled: i32 = 1;
+    let _ = unsafe {
+        DwmSetWindowAttribute(
+            win32.hwnd.get(),
+            DWMWA_TRANSITIONS_FORCEDISABLED,
+            &enabled as *const i32 as *const std::ffi::c_void,
+            std::mem::size_of::<i32>() as u32,
+        )
+    };
 }
 
 fn main() -> eframe::Result<()> {

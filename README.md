@@ -1,6 +1,6 @@
 # CODE ZERO / FIELD COMPANION
 
-面向《星际公民》CODE ZERO 救援网络的 Windows 现场终端。
+面向《星际公民》CODE ZERO 救援网络的 Windows 现场终端。当前版本 **v0.5.0 / NEURAL FIELD**。
 
 官网介绍：https://cz.cltbbs.com/companion
 
@@ -8,7 +8,9 @@
 [![Rust](https://img.shields.io/badge/built%20with-Rust%20%2B%20egui-orange)](#从源码构建)
 [![License](https://img.shields.io/badge/license-MIT-white)](#许可证)
 
-![DOS 接入界面](screenshots/preview-dos-link.png)
+![NEURAL FIELD 主控台](screenshots/neural-main.png)
+
+![NEURAL ACCESS 接入界面](screenshots/neural-auth.png)
 
 ## 这是什么
 
@@ -22,8 +24,12 @@ CodeZeroCompanion 是 CODE ZERO 网站的信标网络桌面客户端。
 - 全局快捷键确认倒地，并直接打开预填的紧急求援发布台
 - 接受医疗信标、发布医疗求援、完成确认、双向评价、例外交接、关闭信标
 - 本地事件日志、提示音、系统托盘、开机自启、窗口位置记忆
-- 终端式状态背光：在线、警告、危急、信息使用不同颜色与不同闪烁频率
-- 扁平三栏终端布局、链路诊断、底部审计命令行
+- NEURAL FIELD：程序化神经核心、94 节点动态网、丝带环、事件冲击波与全息 HUD
+- 三栏现场布局：操作员、现场状态、任务链、实时信号、网络动态、排行榜
+- 值班切换：进入 / 结束值班，与网站 availability 同步
+- 星际市场脉冲：最新玩家出售 / 求购挂单与价格
+- 站内信计数与网络动态实时同步
+- 终端式状态背光、链路诊断与底部审计命令行
 - 开机自启使用当前用户注册表 Run 项，不需要管理员权限
 - 最低窗口尺寸 1024 × 768，四边与四角支持拖拽缩放
 - 删除令牌接入页冗余的网站按钮
@@ -73,13 +79,9 @@ CodeZeroCompanion 是 CODE ZERO 网站的信标网络桌面客户端。
 
 ## 截图
 
-| 扁平现场终端 | 现场简报 |
+| NEURAL FIELD 主控台 | NEURAL ACCESS 接入 |
 |---|---|
-| ![扁平现场终端](screenshots/preview-flat.png) | ![现场简报](screenshots/preview-brief.png) |
-
-| 简洁黑白主题 | 认证成功 |
-|---|---|
-| ![MONO 主题](screenshots/preview-minimal.png) | ![认证成功](screenshots/preview-auth-success.png) |
+| ![NEURAL FIELD 主控台](screenshots/neural-main.png) | ![NEURAL ACCESS 接入](screenshots/neural-auth.png) |
 
 ## 系统要求
 
@@ -98,10 +100,10 @@ https://github.com/GuguguBear/CodeZeroCompanion/releases/latest
 1. 登录 https://cz.cltbbs.com
 2. 成员档案 → FIELD COMPANION / 桌面助手
 3. 生成接入令牌
-4. 把令牌粘贴到 DOS 风格的接入终端
+4. 把令牌粘贴到 NEURAL ACCESS 接入界面
 5. 按回车接入
 
-当前发布包没有购买代码签名证书，Windows SmartScreen 可能提示未知发布者。这是发布环境限制，不是程序功能限制。
+当前版本为 **v0.5.0**，发布包没有购买代码签名证书，Windows SmartScreen 可能提示未知发布者。这是发布环境限制，不是程序功能限制。
 
 ## 从源码构建
 
@@ -123,7 +125,8 @@ https://github.com/GuguguBear/CodeZeroCompanion/releases/latest
 
 ## 目录
 
-    src/main.rs         主程序：UI、认证、SSE、Game.log、信标操作
+    src/main.rs         主程序：认证、SSE、Game.log、信标操作、设置
+    src/neural_ui.rs    NEURAL FIELD 背景、程序化核心、三栏 HUD 与接入界面
     assets/             品牌图标和窗口图标
     build.rs            Windows 版本资源
     Cargo.toml          依赖与构建配置

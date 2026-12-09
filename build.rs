@@ -6,8 +6,8 @@ fn main() {
         res.set("ProductName", "CODE ZERO Companion");
         res.set("CompanyName", "CODE ZERO");
         res.set("LegalCopyright", "CODE ZERO");
-        res.set("FileVersion", "0.4.12.0");
-        res.set("ProductVersion", "0.4.12.0");
+        res.set("FileVersion", "0.5.0.0");
+        res.set("ProductVersion", "0.5.0.0");
         if let Err(error) = res.compile() {
             println!("cargo:warning=winres failed: {error}");
         }
