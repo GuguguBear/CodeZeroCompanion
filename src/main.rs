@@ -1123,6 +1123,23 @@ impl CompanionApi {
         self.send(self.agent.get(&url), None)
     }
 
+    fn fetch_avatar(&self, path: &str) -> Result<Vec<u8>, String> {
+        let path = path.trim();
+        if path.is_empty() { return Err("空头像地址".to_owned()); }
+        let url = if path.starts_with("http://") || path.starts_with("https://") {
+            path.to_owned()
+        } else {
+            format!("{}{}", self.base, if path.starts_with('/') { path.to_owned() } else { format!("/{path}") })
+        };
+        let response = self.agent.get(&url).set("Accept", "image/png,image/jpeg,image/webp,image/gif,image/*").call()
+            .map_err(|error| format!("头像请求失败：{error}"))?;
+        let mut bytes = Vec::new();
+        response.into_reader().take(6 * 1024 * 1024).read_to_end(&mut bytes)
+            .map_err(|error| format!("头像读取失败：{error}"))?;
+        if bytes.is_empty() { return Err("头像为空".to_owned()); }
+        Ok(bytes)
+    }
+
     fn market(&self) -> Result<serde_json::Value, String> {
         let url = format!("{}/api/market", self.base);
         self.send(self.agent.get(&url), None)
@@ -1436,6 +1453,11 @@ struct CompanionApp {
     events: Vec<UiEvent>,
     hotkeys: HotkeyState,
     brand_texture: Option<TextureHandle>,
+    avatar_texture: Option<TextureHandle>,
+    avatar_url: Option<String>,
+    avatar_failed_url: Option<String>,
+    avatar_loading: bool,
+    avatar_rx: Option<Receiver<(String, Result<egui::ColorImage, String>)>>,
     tray_icon: Option<tray_icon::TrayIcon>,
     started: DateTime<Local>,
     downed_hint: bool,
@@ -1497,6 +1519,11 @@ impl CompanionApp {
             events: Vec::new(),
             hotkeys,
             brand_texture,
+            avatar_texture: None,
+            avatar_url: None,
+            avatar_failed_url: None,
+            avatar_loading: false,
+            avatar_rx: None,
             tray_icon,
             started: Local::now(),
             downed_hint: false,
@@ -2098,6 +2125,58 @@ impl CompanionApp {
             }
             Err(std::sync::mpsc::TryRecvError::Empty) => {}
         }
+    }
+
+    fn ensure_avatar(&mut self, ctx: &egui::Context) {
+        let mut received = None;
+        if let Some(rx) = &self.avatar_rx {
+            match rx.try_recv() {
+                Ok(value) => { received = Some(value); self.avatar_rx = None; }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => { self.avatar_rx = None; self.avatar_loading = false; }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            }
+        }
+        if let Some((url, result)) = received {
+            self.avatar_loading = false;
+            if self.avatar_url.as_deref() == Some(url.as_str()) {
+                match result {
+                    Ok(image) => self.avatar_texture = Some(ctx.load_texture("cz-operator-avatar", image, TextureOptions::LINEAR)),
+                    Err(_) => self.avatar_failed_url = Some(url),
+                }
+            }
+        }
+        let url = self.dashboard.as_ref()
+            .and_then(|value| value.get("user"))
+            .and_then(|value| value.get("avatarUrl"))
+            .and_then(|value| value.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_owned();
+        if url.is_empty() {
+            self.avatar_url = None;
+            self.avatar_texture = None;
+            self.avatar_loading = false;
+            return;
+        }
+        if self.avatar_url.as_deref() == Some(url.as_str()) || self.avatar_failed_url.as_deref() == Some(url.as_str()) {
+            return;
+        }
+        self.avatar_url = Some(url.clone());
+        self.avatar_texture = None;
+        self.avatar_failed_url = None;
+        self.avatar_loading = true;
+        let api = self.api.clone();
+        let (tx, rx) = channel();
+        self.avatar_rx = Some(rx);
+        std::thread::spawn(move || {
+            let result = api.fetch_avatar(&url).and_then(|bytes| {
+                let image = image::load_from_memory(&bytes).map_err(|error| format!("头像解码失败：{error}"))?;
+                let rgba = image.to_rgba8();
+                let (width, height) = rgba.dimensions();
+                Ok(egui::ColorImage::from_rgba_unmultiplied([width as usize, height as usize], rgba.as_raw()))
+            });
+            let _ = tx.send((url, result));
+        });
     }
 
     fn apply_dashboard(&mut self, value: serde_json::Value, announce: bool) {
@@ -5162,6 +5241,7 @@ impl eframe::App for CompanionApp {
         self.poll_hotkeys(ctx);
         self.poll_auth();
         self.poll_dashboard();
+        self.ensure_avatar(ctx);
         self.poll_social();
         self.poll_actions();
         self.poll_tray(ctx);

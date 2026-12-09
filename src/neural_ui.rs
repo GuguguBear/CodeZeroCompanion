@@ -88,6 +88,25 @@ fn n_chip(ui: &mut egui::Ui, label: &str, value: &str, tone: Color32) {
         });
 }
 
+fn n_operator_avatar(ui: &mut egui::Ui, texture: Option<&TextureHandle>, callsign: &str, tone: Color32, active: bool) {
+    let size = 48.0;
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(size, size), Sense::hover());
+    let painter = ui.painter();
+    painter.rect_filled(rect, 2.0, Color32::from_rgba_unmultiplied(5, 14, 16, 245));
+    if let Some(texture) = texture {
+        painter.image(texture.id(), rect.shrink(2.0), Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::WHITE);
+    } else {
+        let initial = callsign.chars().find(|value| !value.is_whitespace()).unwrap_or('?').to_string().to_uppercase();
+        painter.text(rect.center(), Align2::CENTER_CENTER, initial, cz_display(19.0), n_alpha(tone, 210));
+        for y in (0..5).rev() {
+            painter.line_segment([egui::pos2(rect.left() + 5.0, rect.top() + 11.0 + y as f32 * 6.0), egui::pos2(rect.right() - 5.0, rect.top() + 11.0 + y as f32 * 6.0)], Stroke::new(0.5, n_alpha(tone, 18)));
+        }
+    }
+    painter.rect_stroke(rect, 2.0, Stroke::new(1.0_f32, n_alpha(tone, 90)), egui::StrokeKind::Inside);
+    painter.circle_filled(egui::pos2(rect.right() - 5.0, rect.bottom() - 5.0), 2.2, if active { N_AMBER } else { N_FAINT });
+    painter.circle_stroke(egui::pos2(rect.right() - 5.0, rect.bottom() - 5.0), 4.0, Stroke::new(0.6, n_alpha(if active { N_AMBER } else { N_FAINT }, 80)));
+}
+
 fn n_metric_tile(ui: &mut egui::Ui, width: f32, label: &str, value: &str, tone: Color32, active: bool) {
     let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 43.0), Sense::hover());
     let hovered = response.hovered();
@@ -944,18 +963,26 @@ impl CompanionApp {
                 egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                     ui.add_space(0.0);
                     n_card(ui, "OPERATOR", "身份链路", N_MINT, |ui| {
-                        ui.add_sized([ui.available_width(), 28.0], egui::Label::new(RichText::new(if callsign.is_empty() { "SCANNING" } else { callsign.as_str() }).font(cz_display(21.0)).color(N_WHITE).strong()).truncate());
+                        ui.horizontal(|ui| {
+                            n_operator_avatar(ui, self.avatar_texture.as_ref(), if callsign.is_empty() { "SCANNING" } else { callsign.as_str() }, N_MINT, availability == "on_call");
+                            ui.add_space(9.0);
+                            ui.add_sized([ui.available_width(), 40.0], egui::Label::new(RichText::new(if callsign.is_empty() { "SCANNING" } else { callsign.as_str() }).font(cz_display(21.0)).color(N_WHITE).strong()).truncate());
+                        });
                         ui.horizontal(|ui| {
                             ui.label(RichText::new(role).font(cz_mono(12.0)).color(N_FAINT));
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                n_chip(ui, "DUTY", if availability == "on_call" { "ON" } else { "STBY" }, if availability == "on_call" { N_MINT } else { N_FAINT });
+                                n_chip(ui, "DUTY", if availability == "on_call" { "ON" } else { "STBY" }, if availability == "on_call" { N_AMBER } else { N_FAINT });
                             });
                         });
                         ui.add_space(6.0);
-                        ui.horizontal_wrapped(|ui| {
-                            n_chip(ui, "ID", if member_no.is_empty() { "CZ----" } else { member_no.as_str() }, N_MINT);
-                            n_chip(ui, "REP", &format!("{:.0}", reputation), N_AMBER);
-                            n_chip(ui, "RES", &format!("{:.0}", total_rescues), N_MINT);
+                        let gap = 5.0;
+                        let tile = ((ui.available_width() - gap * 2.0) / 3.0).max(56.0);
+                        ui.horizontal(|ui| {
+                            n_metric_tile(ui, tile, "ID", if member_no.is_empty() { "CZ----" } else { member_no.as_str() }, N_MINT, true);
+                            ui.add_space(gap);
+                            n_metric_tile(ui, tile, "REP", &format!("{:.0}", reputation), N_AMBER, reputation > 0.0);
+                            ui.add_space(gap);
+                            n_metric_tile(ui, tile, "RES", &format!("{:.0}", total_rescues), N_MINT, total_rescues > 0.0);
                         });
                         ui.add_space(4.0);
                         n_kv(ui, "平均评价", &format!("{:.2} ★", avg_rating), N_AMBER);
