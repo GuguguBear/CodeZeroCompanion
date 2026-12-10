@@ -1253,6 +1253,11 @@ impl CompanionApi {
         self.send(self.agent.get(&url), None)
     }
 
+    fn ticker(&self) -> Result<serde_json::Value, String> {
+        let url = format!("{}/api/companion/ticker", self.base);
+        self.send(self.agent.get(&url), None)
+    }
+
     fn fetch_avatar(&self, path: &str) -> Result<Vec<u8>, String> {
         let path = path.trim();
         if path.is_empty() { return Err("空头像地址".to_owned()); }
@@ -1555,6 +1560,13 @@ struct CompanionApp {
     last_pulse: Option<(Instant, Color32)>,
     poll_rx: Option<Receiver<Result<serde_json::Value, String>>>,
     poll_started: Instant,
+    ticker: Option<serde_json::Value>,
+    ticker_rx: Option<Receiver<Result<serde_json::Value, String>>>,
+    ticker_inflight: bool,
+    ticker_started: Instant,
+    ticker_offset: f32,
+    ticker_signature: String,
+    ticker_last_frame: Instant,
     poll_inflight: bool,
     sse_rx: Option<Receiver<SseSignal>>,
     sse_stop: Option<Arc<AtomicBool>>,
@@ -1711,6 +1723,13 @@ impl CompanionApp {
             last_pulse: None,
             poll_rx: None,
             poll_started: Instant::now(),
+            ticker: None,
+            ticker_rx: None,
+            ticker_inflight: false,
+            ticker_started: Instant::now() - Duration::from_secs(30),
+            ticker_offset: 0.0,
+            ticker_signature: String::new(),
+            ticker_last_frame: Instant::now(),
             poll_inflight: false,
             sse_rx: None,
             sse_stop: None,
@@ -2239,6 +2258,57 @@ impl CompanionApp {
         std::thread::spawn(move || {
             let _ = tx.send(api.dashboard());
         });
+    }
+
+    fn spawn_ticker_poll(&mut self) {
+        if self.auth_phase != AuthPhase::Granted || self.ticker_inflight {
+            return;
+        }
+        if self.ticker_started.elapsed() < Duration::from_secs(20) {
+            return;
+        }
+        let api = self.api.clone();
+        let (tx, rx) = channel();
+        self.ticker_rx = Some(rx);
+        self.ticker_inflight = true;
+        std::thread::spawn(move || {
+            let _ = tx.send(api.ticker());
+        });
+    }
+
+    fn poll_ticker(&mut self) {
+        let Some(rx) = &self.ticker_rx else { return };
+        match rx.try_recv() {
+            Ok(Ok(value)) => {
+                self.ticker_rx = None;
+                self.ticker_inflight = false;
+                self.ticker_started = Instant::now();
+                self.apply_ticker(value);
+            }
+            Ok(Err(_)) => {
+                self.ticker_rx = None;
+                self.ticker_inflight = false;
+                self.ticker_started = Instant::now();
+            }
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                self.ticker_rx = None;
+                self.ticker_inflight = false;
+                self.ticker_started = Instant::now();
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => {}
+        }
+    }
+
+    fn apply_ticker(&mut self, value: serde_json::Value) {
+        let signature = serde_json::to_string(value.get("announcements").unwrap_or(&serde_json::Value::Null))
+            .unwrap_or_default()
+            + "|"
+            + &serde_json::to_string(value.get("uex").unwrap_or(&serde_json::Value::Null)).unwrap_or_default();
+        if signature != self.ticker_signature {
+            self.ticker_signature = signature;
+            self.ticker_offset = 0.0;
+        }
+        self.ticker = Some(value);
     }
 
     fn poll_dashboard(&mut self) {
@@ -5565,6 +5635,7 @@ impl eframe::App for CompanionApp {
         self.poll_hotkeys(ctx);
         self.poll_auth();
         self.poll_dashboard();
+        self.poll_ticker();
         self.ensure_avatar(ctx);
         self.poll_social();
         self.poll_actions();
@@ -5575,6 +5646,7 @@ impl eframe::App for CompanionApp {
         self.enforce_min_window(ctx);
         self.spawn_poll();
         self.spawn_social_poll();
+        self.spawn_ticker_poll();
         if ctx.input(|input| input.key_pressed(egui::Key::F11)) {
             self.toggle_fullscreen(ctx);
         }
@@ -6358,7 +6430,7 @@ extern "system" {
     ) -> *mut std::ffi::c_void;
 }
 
-fn open_url(url: &str) {
+pub(crate) fn open_url(url: &str) {
     #[cfg(target_os = "windows")]
     {
         use std::os::windows::process::CommandExt;

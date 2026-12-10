@@ -1186,10 +1186,14 @@ impl CompanionApp {
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                     ui.add_space(12.0);
                     ui.label(RichText::new("◉").font(cz_mono(12.0)).color(n_accent()));
+                    ui.add_space(4.0);
                     ui.label(RichText::new(if self.linked { "REMOTE LINK ESTABLISHED" } else { "LOCAL TERMINAL" }).font(cz_mono(12.0)).color(n_accent()));
-                    ui.add_space(14.0);
-                    if let Some(event) = self.events.last() {
-                        ui.label(RichText::new(&event.text).font(cz_mono(12.0)).color(n_faint()));
+                    ui.add_space(10.0);
+                    let reserved_right = 306.0;
+                    let ticker_width = (ui.available_width() - reserved_right).max(0.0);
+                    if ticker_width > 120.0 {
+                        let (ticker_rect, response) = ui.allocate_exact_size(egui::vec2(ticker_width, 20.0), Sense::click());
+                        self.paint_neural_ticker(ui, ticker_rect, &response);
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         ui.add_space(12.0);
@@ -1200,6 +1204,97 @@ impl CompanionApp {
                 });
             });
     }
+
+    fn paint_neural_ticker(&mut self, ui: &mut egui::Ui, rect: Rect, response: &egui::Response) {
+        struct Piece {
+            text: String,
+            color: Color32,
+            url: String,
+        }
+        let mut pieces: Vec<Piece> = Vec::new();
+        let mut speed = 22.0f32;
+        if let Some(value) = self.ticker.as_ref() {
+            speed = value.get("speed").and_then(|value| value.as_f64()).unwrap_or(22.0) as f32;
+            if value.get("enabled").and_then(|value| value.as_bool()).unwrap_or(true) {
+                if let Some(announcements) = value.get("announcements").and_then(|value| value.as_array()) {
+                    for announcement in announcements.iter().take(20) {
+                        let text = announcement.get("text").and_then(|value| value.as_str()).unwrap_or("").trim();
+                        if text.is_empty() { continue; }
+                        let url = announcement.get("url").and_then(|value| value.as_str()).unwrap_or("").trim().to_owned();
+                        pieces.push(Piece { text: text.to_owned(), color: n_white(), url });
+                        pieces.push(Piece { text: "  ◆  ".to_owned(), color: n_alpha(n_accent(), 120), url: String::new() });
+                    }
+                }
+                if let Some(items) = value.get("uex").and_then(|value| value.get("items")).and_then(|value| value.as_array()) {
+                    for item in items.iter().take(20) {
+                        let code = item.get("code").and_then(|value| value.as_str()).unwrap_or("UEX").to_owned();
+                        let name = item.get("name").and_then(|value| value.as_str()).unwrap_or("").to_owned();
+                        let price = item.get("price").and_then(|value| value.as_f64()).unwrap_or(0.0);
+                        let change = item.get("changePct").and_then(|value| value.as_f64()).unwrap_or(0.0);
+                        pieces.push(Piece { text: code, color: n_amber(), url: String::new() });
+                        pieces.push(Piece { text: " ".to_owned(), color: n_faint(), url: String::new() });
+                        pieces.push(Piece { text: name, color: n_faint(), url: String::new() });
+                        pieces.push(Piece { text: " ".to_owned(), color: n_faint(), url: String::new() });
+                        pieces.push(Piece { text: format!("{price:.0}"), color: n_white(), url: String::new() });
+                        let change_color = if change > 0.0 { n_accent() } else if change < 0.0 { n_signal() } else { n_faint() };
+                        let arrow = if change > 0.0 { " ▲" } else if change < 0.0 { " ▼" } else { " ·" };
+                        pieces.push(Piece { text: format!("{arrow}{:.1}%", change.abs()), color: change_color, url: String::new() });
+                        pieces.push(Piece { text: "  ◆  ".to_owned(), color: n_alpha(n_amber(), 110), url: String::new() });
+                    }
+                }
+            }
+        }
+        if pieces.is_empty() {
+            ui.painter().text(
+                egui::pos2(rect.left() + 2.0, rect.center().y),
+                egui::Align2::LEFT_CENTER,
+                "LIVE FEED // 公告与行情频道待命",
+                cz_mono(12.0),
+                n_alpha(n_faint(), 150),
+            );
+            return;
+        }
+        let font = cz_mono(12.0);
+        let widths: Vec<f32> = pieces.iter().map(|piece| {
+            ui.fonts(|fonts| fonts.layout_no_wrap(piece.text.clone(), font.clone(), piece.color).size().x)
+        }).collect();
+        let total_width: f32 = widths.iter().sum::<f32>().max(1.0);
+        let dt = ui.input(|input| input.stable_dt).clamp(0.0, 0.1);
+        self.ticker_offset += dt * speed.clamp(8.0, 80.0);
+        if self.ticker_offset > total_width {
+            self.ticker_offset -= total_width;
+        }
+        let clip = ui.painter().with_clip_rect(rect);
+        let mut cycle_start = rect.left() - self.ticker_offset;
+        let mut guard = 0;
+        while cycle_start < rect.right() && guard < 8 {
+            let mut x = cycle_start;
+            for (piece, width) in pieces.iter().zip(widths.iter()) {
+                if x + *width > rect.left() - 1.0 && x < rect.right() + 1.0 {
+                    clip.text(egui::pos2(x, rect.center().y), egui::Align2::LEFT_CENTER, &piece.text, font.clone(), piece.color);
+                }
+                x += *width;
+            }
+            cycle_start += total_width;
+            guard += 1;
+        }
+        if let Some(pointer) = response.hover_pos() {
+            let cycle_x = pointer.x - rect.left() + self.ticker_offset;
+            let mut cursor = 0.0;
+            for (piece, width) in pieces.iter().zip(widths.iter()) {
+                if !piece.url.is_empty() && cycle_x >= cursor && cycle_x <= cursor + *width {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                    if response.clicked() {
+                        crate::open_url(&piece.url);
+                    }
+                    break;
+                }
+                cursor += *width;
+            }
+        }
+        ui.ctx().request_repaint_after(Duration::from_millis(16));
+    }
+
 
     pub(crate) fn neural_left_rail(&mut self, ctx: &egui::Context) {
         let user = self.dashboard.as_ref().and_then(|value| value.get("user")).cloned().unwrap_or(serde_json::Value::Null);
@@ -1222,6 +1317,7 @@ impl CompanionApp {
             .show(ctx, |ui| {
                 ui.add_space(11.0);
                 egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                    ui.set_width((ui.available_width() - 10.0).max(120.0));
                     ui.add_space(0.0);
                     n_card(ui, "OPERATOR", "身份链路", n_accent(), |ui| {
                         ui.horizontal(|ui| {
@@ -1458,6 +1554,7 @@ impl CompanionApp {
             .show(ctx, |ui| {
                 ui.add_space(11.0);
                 egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                    ui.set_width((ui.available_width() - 10.0).max(120.0));
                     self.neural_signal_card(ui, &open);
                     self.neural_market_card(ui);
                     self.neural_activity_card(ui);
