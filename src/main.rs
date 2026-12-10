@@ -5634,11 +5634,32 @@ fn cleanup_update_artifacts() {
             }
         }
     }
-    for dir in dirs {
+    for dir in &dirs {
         if dir.exists() {
-            let _ = fs::remove_dir_all(&dir);
+            let _ = fs::remove_dir_all(dir);
         }
     }
+    // The updater helper can still hold its own file open when the new app
+    // starts. Retry once it has definitely exited so no updater copies remain.
+    let retry_dirs = dirs.clone();
+    let retry_parent = current.as_ref().and_then(|path| path.parent()).map(|path| path.to_path_buf());
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(4));
+        for dir in retry_dirs {
+            if dir.exists() { let _ = fs::remove_dir_all(dir); }
+        }
+        if let Some(parent) = retry_parent {
+            if let Ok(entries) = fs::read_dir(parent) {
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    let name = path.file_name().and_then(|value| value.to_str()).unwrap_or("");
+                    if name.ends_with(".old") || name == "update-error.log" || name == "CodeZeroCompanion-updater.exe" {
+                        let _ = fs::remove_file(path);
+                    }
+                }
+            }
+        }
+    });
 }
 
 fn prepare_update_dir() -> Result<PathBuf, String> {
