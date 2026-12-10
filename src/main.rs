@@ -144,6 +144,39 @@ fn play_sound(cue: SoundCue) {
 }
 
 
+fn speak_text(text: &str, volume: u8, rate: i32, voice_name: &str) {
+    #[cfg(target_os = "windows")]
+    {
+        let escaped_text = text.replace('\'', "''");
+        let escaped_voice = voice_name.replace('\'', "''");
+        let mut script = String::from(
+            "Add-Type -AssemblyName System.Speech; $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; ",
+        );
+        script.push_str(&format!("$s.Volume = {}; $s.Rate = {}; ", volume.min(100), rate.clamp(-10, 10)));
+        if escaped_voice.trim().is_empty() {
+            script.push_str("$v = $s.GetInstalledVoices() | Where-Object { $_.Enabled -and $_.VoiceInfo.Culture.Name -like 'zh*' } | Select-Object -First 1; if ($v) { $s.SelectVoice($v.VoiceInfo.Name) }; ");
+        } else {
+            script.push_str(&format!("try {{ $s.SelectVoice('{}') }} catch {{}}; ", escaped_voice));
+        }
+        script.push_str(&format!("$s.Speak('{}')", escaped_text));
+        std::thread::spawn(move || {
+            let mut command = std::process::Command::new("powershell.exe");
+            command.args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", &script]);
+            #[cfg(target_os = "windows")]
+            {
+                use std::os::windows::process::CommandExt;
+                command.creation_flags(0x0800_0000);
+            }
+            let _ = command.spawn();
+        });
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (text, volume, rate, voice_name);
+    }
+}
+
+
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
@@ -377,10 +410,70 @@ fn theme_hazard() -> Color32 { active_palette().hazard }
 static ACTIVE_PALETTE: OnceLock<RwLock<Palette>> = OnceLock::new();
 static ACTIVE_THEME: OnceLock<RwLock<ThemeKind>> = OnceLock::new();
 
-fn active_palette() -> Palette {
-    *ACTIVE_PALETTE.get_or_init(|| RwLock::new(palette_for(ThemeKind::Minimal)))
+#[derive(Clone, Copy, Default)]
+struct CustomColors {
+    accent: Option<Color32>,
+    amber: Option<Color32>,
+    bg: Option<Color32>,
+    panel: Option<Color32>,
+    ink: Option<Color32>,
+}
+
+static CUSTOM_COLORS: OnceLock<RwLock<CustomColors>> = OnceLock::new();
+
+fn custom_colors() -> CustomColors {
+    *CUSTOM_COLORS.get_or_init(|| RwLock::new(CustomColors::default()))
         .read()
         .unwrap_or_else(|poison| poison.into_inner())
+}
+
+fn set_custom_colors(colors: CustomColors) {
+    let cell = CUSTOM_COLORS.get_or_init(|| RwLock::new(CustomColors::default()));
+    if let Ok(mut current) = cell.write() { *current = colors; }
+}
+
+fn apply_custom_colors(mut palette: Palette) -> Palette {
+    let custom = custom_colors();
+    if let Some(color) = custom.accent {
+        palette.accent = color;
+        palette.accent_dim = Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 125);
+        palette.accent_faint = Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 42);
+    }
+    if let Some(color) = custom.amber { palette.amber = color; }
+    if let Some(color) = custom.bg { palette.bg = color; }
+    if let Some(color) = custom.panel { palette.panel = color; palette.panel_2 = color; }
+    if let Some(color) = custom.ink { palette.ink = color; palette.ink_soft = color; }
+    palette
+}
+
+fn parse_hex_color(value: &str) -> Option<Color32> {
+    let raw = value.trim().trim_start_matches('#');
+    if raw.len() != 6 { return None; }
+    let r = u8::from_str_radix(&raw[0..2], 16).ok()?;
+    let g = u8::from_str_radix(&raw[2..4], 16).ok()?;
+    let b = u8::from_str_radix(&raw[4..6], 16).ok()?;
+    Some(Color32::from_rgb(r, g, b))
+}
+
+fn apply_custom_colors_from_config(config: &Config) {
+    set_custom_colors(CustomColors {
+        accent: parse_hex_color(&config.accent_hex),
+        amber: parse_hex_color(&config.amber_hex),
+        bg: parse_hex_color(&config.bg_hex),
+        panel: parse_hex_color(&config.panel_hex),
+        ink: parse_hex_color(&config.ink_hex),
+    });
+}
+
+static UI_DENSITY_BP: AtomicU32 = AtomicU32::new(100);
+fn ui_density() -> f32 { UI_DENSITY_BP.load(Ordering::Relaxed) as f32 / 100.0 }
+fn set_global_density(value: f32) { UI_DENSITY_BP.store((clamp_density(value) * 100.0).round() as u32, Ordering::Relaxed); }
+
+fn active_palette() -> Palette {
+    let base = *ACTIVE_PALETTE.get_or_init(|| RwLock::new(palette_for(ThemeKind::Minimal)))
+        .read()
+        .unwrap_or_else(|poison| poison.into_inner());
+    apply_custom_colors(base)
 }
 
 fn set_active_palette(kind: ThemeKind) {
@@ -477,13 +570,44 @@ struct Config {
     window_fullscreen: bool,
     #[serde(default = "default_true")]
     neural_ui: bool,
+    #[serde(default = "default_true")]
+    auto_update: bool,
+    #[serde(default = "default_true")]
+    voice_enabled: bool,
+    #[serde(default = "default_volume")]
+    voice_volume: u8,
+    #[serde(default)]
+    voice_rate: i32,
+    #[serde(default)]
+    voice_name: String,
+    #[serde(default = "default_true")]
+    alerts_enabled: bool,
+    #[serde(default)]
+    alert_style: u8,
+    #[serde(default = "default_density")]
+    density: f32,
+    #[serde(default)]
+    accent_hex: String,
+    #[serde(default)]
+    amber_hex: String,
+    #[serde(default)]
+    bg_hex: String,
+    #[serde(default)]
+    panel_hex: String,
+    #[serde(default)]
+    ink_hex: String,
 }
 
 fn default_true() -> bool { true }
+fn default_volume() -> u8 { 80 }
+fn default_density() -> f32 { 1.0 }
 
 fn default_font_scale() -> f32 { 1.0 }
 fn clamp_font_scale(value: f32) -> f32 {
     ((value * 100.0).round() / 100.0).clamp(1.0, 1.25)
+}
+fn clamp_density(value: f32) -> f32 {
+    ((value * 100.0).round() / 100.0).clamp(0.85, 1.15)
 }
 
 impl Default for Config {
@@ -503,6 +627,19 @@ impl Default for Config {
             window_maximized: false,
             window_fullscreen: false,
             neural_ui: true,
+            auto_update: true,
+            voice_enabled: true,
+            voice_volume: 80,
+            voice_rate: 0,
+            voice_name: String::new(),
+            alerts_enabled: true,
+            alert_style: 0,
+            density: 1.0,
+            accent_hex: String::new(),
+            amber_hex: String::new(),
+            bg_hex: String::new(),
+            panel_hex: String::new(),
+            ink_hex: String::new(),
         }
     }
 }
@@ -1406,6 +1543,55 @@ enum SseSignal {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AlertKind {
+    Signal,
+    Warning,
+    Critical,
+    Success,
+    Network,
+}
+
+impl AlertKind {
+    fn all() -> [AlertKind; 5] {
+        [AlertKind::Signal, AlertKind::Warning, AlertKind::Critical, AlertKind::Success, AlertKind::Network]
+    }
+    fn label(self) -> &'static str {
+        match self {
+            AlertKind::Signal => "信号接入 / SIGNAL",
+            AlertKind::Warning => "异常警告 / WARNING",
+            AlertKind::Critical => "危急覆盖 / CRITICAL",
+            AlertKind::Success => "链路确认 / SUCCESS",
+            AlertKind::Network => "网络事件 / NETWORK",
+        }
+    }
+    fn code(self) -> &'static str {
+        match self {
+            AlertKind::Signal => "SIG-INT",
+            AlertKind::Warning => "WRN-ALT",
+            AlertKind::Critical => "CRT-OVR",
+            AlertKind::Success => "OK-LNK",
+            AlertKind::Network => "NET-EVT",
+        }
+    }
+    fn tone(self) -> Color32 {
+        match self {
+            AlertKind::Signal => accent(),
+            AlertKind::Warning => amber(),
+            AlertKind::Critical => SIGNAL,
+            AlertKind::Success => accent(),
+            AlertKind::Network => cyan(),
+        }
+    }
+}
+
+struct AlertPopup {
+    kind: AlertKind,
+    title: String,
+    body: String,
+    started: Instant,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum AuthPhase {
     Token,
     Checking,
@@ -1498,7 +1684,7 @@ struct UpdateInfo {
     size: u64,
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 enum UpdatePhase {
     Hidden,
     Checking,
@@ -1618,6 +1804,9 @@ struct CompanionApp {
     fullscreen_transition: Option<FullscreenTransition>,
     fullscreen_restore_maximized: bool,
     show_themes: bool,
+    show_settings: bool,
+    settings_tab: u8,
+    alert: Option<AlertPopup>,
     sound_enabled: bool,
     brief_target: Option<serde_json::Value>,
     show_log: bool,
@@ -1629,6 +1818,7 @@ struct CompanionApp {
     update_info: Option<UpdateInfo>,
     update_rx: Option<Receiver<UpdateEvent>>,
     update_check_started: bool,
+    update_last_check: Instant,
     update_ready_at: Option<Instant>,
     update_ready_path: Option<PathBuf>,
     post_update_until: Option<Instant>,
@@ -1641,6 +1831,8 @@ impl CompanionApp {
         let config = load_config();
         set_active_palette(config.theme);
         set_global_font_scale(config.font_scale);
+        set_global_density(config.density);
+        apply_custom_colors_from_config(&config);
         install_fonts(&cc.egui_ctx);
         install_style(&cc.egui_ctx);
         cc.egui_ctx.options_mut(|options| options.zoom_with_keyboard = false);
@@ -1689,6 +1881,9 @@ impl CompanionApp {
             fullscreen_transition: None,
             fullscreen_restore_maximized: initial_fullscreen && initial_maximized,
             show_themes: false,
+            show_settings: false,
+            settings_tab: 0,
+            alert: None,
             sound_enabled: initial_sound,
             brief_target: None,
             show_log: false,
@@ -1700,6 +1895,7 @@ impl CompanionApp {
             update_info: None,
             update_rx: None,
             update_check_started: false,
+            update_last_check: Instant::now() - Duration::from_secs(3600),
             update_ready_at: None,
             update_ready_path: None,
             post_update_until: if post_update { Some(Instant::now() + Duration::from_millis(2400)) } else { None },
@@ -2466,13 +2662,19 @@ impl CompanionApp {
         self.dashboard = Some(value);
     }
 
+    fn speak(&self, text: &str) {
+        if self.config.voice_enabled && !text.trim().is_empty() {
+            speak_text(text, self.config.voice_volume, self.config.voice_rate, &self.config.voice_name);
+        }
+    }
+
     fn add_notice(&mut self, zh: &str, en: &str, ja: &str, ko: &str, body: String, color: Color32) {
         self.notices.push(Notice {
             title_zh: zh.to_owned(),
             title_en: en.to_owned(),
             title_ja: ja.to_owned(),
             title_ko: ko.to_owned(),
-            body,
+            body: body.clone(),
             color,
             started: Instant::now(),
         });
@@ -2480,6 +2682,19 @@ impl CompanionApp {
             self.notices.remove(0);
         }
         self.last_pulse = Some((Instant::now(), color));
+        if self.config.alerts_enabled && self.alert.is_none() {
+            let kind = if color == danger() || zh.contains("危急") {
+                AlertKind::Critical
+            } else if color == amber() {
+                AlertKind::Warning
+            } else if zh.contains("网络") {
+                AlertKind::Network
+            } else {
+                AlertKind::Signal
+            };
+            self.alert = Some(AlertPopup { kind, title: zh.to_owned(), body: body.clone(), started: Instant::now() });
+        }
+        self.speak(&format!("{}。{}", zh, body));
     }
 
     fn accept_beacon(&mut self, id: String) {
@@ -2696,15 +2911,48 @@ impl CompanionApp {
         let (tx, rx) = channel();
         self.update_rx = Some(rx);
         std::thread::spawn(move || {
-            let agent = match ureq::AgentBuilder::new().timeout(Duration::from_secs(10)).build() {
+            let agent = match ureq::AgentBuilder::new().timeout(Duration::from_secs(12)).build() {
                 agent => agent,
             };
-            let manifest_url = format!("{base}/companion-update.json");
+            let current = parse_version(env!("CARGO_PKG_VERSION")).unwrap_or((0, 0, 0));
             let result = (|| -> Result<Option<UpdateInfo>, String> {
+                // Primary source: GitHub's latest release. A release may ship a
+                // direct .exe asset with a GitHub-provided SHA-256 digest.
+                let github_url = "https://api.github.com/repos/GuguguBear/CodeZeroCompanion/releases/latest";
+                if let Ok(response) = agent.get(github_url).set("User-Agent", "CodeZeroCompanion-Updater").call() {
+                    if let Ok(release) = response.into_json::<serde_json::Value>() {
+                        let tag = release.get("tag_name").and_then(|value| value.as_str()).unwrap_or("");
+                        if let Some(latest) = parse_version(tag) {
+                            if latest > current {
+                                let assets = release.get("assets").and_then(|value| value.as_array()).cloned().unwrap_or_default();
+                                let asset = assets.iter().find(|asset| {
+                                    asset.get("name").and_then(|value| value.as_str()).map(|name| name.to_ascii_lowercase().ends_with(".exe")).unwrap_or(false)
+                                });
+                                if let Some(asset) = asset {
+                                    let url = asset.get("browser_download_url").and_then(|value| value.as_str()).unwrap_or("").to_owned();
+                                    let digest = asset.get("digest").and_then(|value| value.as_str()).unwrap_or("").trim_start_matches("sha256:").to_owned();
+                                    let size = asset.get("size").and_then(|value| value.as_u64()).unwrap_or(0);
+                                    if !url.is_empty() && digest.len() >= 32 {
+                                        return Ok(Some(UpdateInfo {
+                                            version: tag.trim_start_matches('v').to_owned(),
+                                            notes: release.get("body").and_then(|value| value.as_str()).unwrap_or("GitHub 自动更新").chars().take(500).collect(),
+                                            url,
+                                            sha256: digest,
+                                            size,
+                                        }));
+                                    }
+                                }
+                            } else {
+                                return Ok(None);
+                            }
+                        }
+                    }
+                }
+                // Fallback: site manifest (also handles restricted GitHub access).
+                let manifest_url = format!("{base}/companion-update.json");
                 let response = agent.get(&manifest_url).call().map_err(|error| format!("无法连接更新服务器：{error}"))?;
                 let info: UpdateInfo = response.into_json().map_err(|error| format!("更新清单格式无效：{error}"))?;
                 let latest = parse_version(&info.version).ok_or_else(|| "更新清单版本号无效。".to_owned())?;
-                let current = parse_version(env!("CARGO_PKG_VERSION")).unwrap_or((0, 0, 0));
                 if latest <= current {
                     return Ok(None);
                 }
@@ -2714,15 +2962,9 @@ impl CompanionApp {
                 Ok(Some(info))
             })();
             match result {
-                Ok(Some(info)) => {
-                    let _ = tx.send(UpdateEvent::Available(info));
-                }
-                Ok(None) => {
-                    let _ = tx.send(UpdateEvent::UpToDate);
-                }
-                Err(_) => {
-                    let _ = tx.send(UpdateEvent::CheckFailed);
-                }
+                Ok(Some(info)) => { let _ = tx.send(UpdateEvent::Available(info)); }
+                Ok(None) => { let _ = tx.send(UpdateEvent::UpToDate); }
+                Err(_) => { let _ = tx.send(UpdateEvent::CheckFailed); }
             }
         });
     }
@@ -2791,6 +3033,9 @@ impl CompanionApp {
                 self.post_update_until = None;
             }
         }
+        if self.update_phase == UpdatePhase::Hidden && self.update_last_check.elapsed() > Duration::from_secs(15 * 60) {
+            self.update_check_started = false;
+        }
         if !self.update_check_started && self.post_update_until.is_none() {
             self.start_update_check();
         }
@@ -2812,6 +3057,8 @@ impl CompanionApp {
                 UpdateEvent::UpToDate | UpdateEvent::CheckFailed => {
                     if matches!(self.update_phase, UpdatePhase::Checking) {
                         self.update_phase = UpdatePhase::Hidden;
+                        self.update_check_started = false;
+                        self.update_last_check = Instant::now();
                     }
                 }
                 UpdateEvent::Progress(received, total) => {
@@ -2833,6 +3080,9 @@ impl CompanionApp {
                     ctx.request_repaint();
                 }
             }
+        }
+        if self.config.auto_update && matches!(self.update_phase, UpdatePhase::Available) {
+            self.start_update_download();
         }
         if matches!(self.update_phase, UpdatePhase::Applying) {
             if self.update_ready_at.map(|at| Instant::now() >= at).unwrap_or(false) {
@@ -3352,6 +3602,257 @@ impl CompanionApp {
                 });
             });
         if close { self.show_themes = false; }
+    }
+
+    fn alert_overlay(&mut self, ctx: &egui::Context) {
+        let Some(alert) = self.alert.as_ref() else { return; };
+        let screen = ctx.screen_rect();
+        let age = alert.started.elapsed().as_secs_f32();
+        let fade_raw = (age / 0.18).clamp(0.0, 1.0);
+        let fade = fade_raw * fade_raw * (3.0 - 2.0 * fade_raw);
+        let flicker = if (age * 24.0).sin() > 0.78 { 0.55 } else { 1.0 };
+        let tone = alert.kind.tone();
+        let mut dismiss = false;
+        egui::Area::new(egui::Id::new("cz_alert_backdrop"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(screen.min)
+            .show(ctx, |ui| {
+                let (rect, response) = ui.allocate_exact_size(screen.size(), Sense::click());
+                let p = ui.painter();
+                p.rect_filled(rect, 0.0, Color32::from_rgba_unmultiplied(1, 3, 5, (205.0 * fade) as u8));
+                // Simulated depth-of-field light pools behind the panel.
+                for i in 0..7 {
+                    let x = screen.left() + screen.width() * bg_hash(i * 31 + 9);
+                    let y = screen.top() + screen.height() * bg_hash(i * 47 + 3);
+                    let radius = 100.0 + bg_hash(i * 13 + 2) * 260.0;
+                    let alpha = ((7.0 + bg_hash(i * 19 + 7) * 12.0) * fade * flicker) as u8;
+                    p.circle_filled(egui::pos2(x, y), radius, Color32::from_rgba_unmultiplied(tone.r(), tone.g(), tone.b(), alpha));
+                }
+                for y in (screen.top() as i32..screen.bottom() as i32).step_by(4) {
+                    p.line_segment([egui::pos2(screen.left(), y as f32), egui::pos2(screen.right(), y as f32)], Stroke::new(1.0, Color32::from_rgba_unmultiplied(0, 0, 0, 72)));
+                }
+                let scan_y = screen.top() + (age * screen.height() * 0.42).rem_euclid(screen.height());
+                p.rect_filled(Rect::from_min_max(egui::pos2(screen.left(), scan_y), egui::pos2(screen.right(), scan_y + 2.0)), 0.0, Color32::from_rgba_unmultiplied(tone.r(), tone.g(), tone.b(), 72));
+                if response.clicked() { dismiss = true; }
+            });
+        let width = (screen.width() - 120.0).clamp(560.0, 700.0);
+        let started = alert.started;
+        let kind = alert.kind;
+        let title = alert.title.clone();
+        let body = alert.body.clone();
+        egui::Area::new(egui::Id::new("cz_alert_card"))
+            .order(egui::Order::Foreground)
+            .anchor(Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                egui::Frame::none()
+                    .fill(Color32::from_rgba_unmultiplied(5, 12, 15, (248.0 * fade) as u8))
+                    .stroke(Stroke::new(1.0 + flicker * 0.7, tone))
+                    .inner_margin(egui::Margin::symmetric(24, 20))
+                    .show(ui, |ui| {
+                        ui.set_width(width);
+                        let p = ui.painter();
+                        let card = ui.max_rect();
+                        p.rect_filled(Rect::from_min_max(egui::pos2(card.left(), card.top()), egui::pos2(card.right(), card.top() + 4.0)), 0.0, tone);
+                        p.text(egui::pos2(card.left() + 4.0, card.top() - 12.0), Align2::LEFT_BOTTOM, format!("{}  //  PRIORITY OVERRIDE", kind.code()), cz_mono(12.0), bg_alpha(tone, 210));
+                        ui.add_space(3.0);
+                        ui.label(RichText::new(kind.label()).font(cz_mono(12.0)).color(bg_alpha(tone, 210)));
+                        ui.add_space(5.0);
+                        ui.label(RichText::new(title).font(cz_display(34.0)).color(bg_alpha(theme_ink(), 245)).strong());
+                        ui.add_space(4.0);
+                        ui.label(RichText::new(body).font(cz_mono(12.0)).color(bg_alpha(theme_ink_soft(), 205)));
+                        ui.add_space(14.0);
+                        for (index, line) in [
+                            format!("CHANNEL   //  UEE RELAY / CH-08"),
+                            format!("SIGNAL    //  {}", kind.code()),
+                            format!("TIME      //  {} UTC", Local::now().format("%H:%M:%S")),
+                        ].iter().enumerate() {
+                            ui.label(RichText::new(line).font(cz_mono(12.0)).color(if index == 1 { bg_alpha(tone, 215) } else { bg_alpha(theme_faint(), 180) }));
+                        }
+                        ui.add_space(12.0);
+                        ui.label(RichText::new("点击任意空白处关闭 / CLICK ANYWHERE TO DISMISS").font(cz_mono(12.0)).color(bg_alpha(theme_faint(), 160)));
+                        let _ = started;
+                        let _ = age;
+                    });
+            });
+        if ctx.input(|input| input.key_pressed(egui::Key::Escape)) { dismiss = true; }
+        if dismiss { self.alert = None; }
+        ctx.request_repaint_after(Duration::from_millis(16));
+    }
+
+    fn settings_overlay(&mut self, ctx: &egui::Context) {
+        if !self.show_settings { return; }
+        let screen = ctx.screen_rect();
+        let width = (screen.width() - 80.0).clamp(680.0, 800.0);
+        let height = (screen.height() - 110.0).clamp(500.0, 680.0);
+        let mut close = false;
+        egui::Window::new("系统设置 / SYSTEM SETTINGS")
+            .id(egui::Id::new("cz_settings"))
+            .anchor(Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .title_bar(false)
+            .resizable(false)
+            .collapsible(false)
+            .default_width(width)
+            .frame(egui::Frame::none().fill(modal_fill()).stroke(Stroke::new(1.0, accent_dim())).inner_margin(egui::Margin::symmetric(18, 14)))
+            .show(ctx, |ui| {
+                ui.set_width(width);
+                ui.horizontal(|ui| {
+                    ui.vertical(|ui| {
+                        ui.label(RichText::new("SYSTEM SETTINGS / 终端设置").font(cz_mono(12.0)).color(theme_accent()));
+                        ui.label(RichText::new("自定义你的现场终端").font(cz_display(28.0)).color(theme_ink()).strong());
+                        ui.label(RichText::new("外观、声音、播报、警告和自动更新。").font(cz_mono(12.0)).color(theme_muted()));
+                    });
+                    ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
+                        if flat_button(ui, "×", theme_muted()).clicked() { close = true; }
+                    });
+                });
+                ui.add_space(7.0);
+                ui.painter().line_segment([ui.cursor().left_top(), egui::pos2(ui.cursor().left_top().x + width - 36.0, ui.cursor().left_top().y)], Stroke::new(1.0, theme_line()));
+                ui.add_space(8.0);
+                let tabs = ["外观 / APPEARANCE", "声音 / AUDIO", "警告 / ALERTS", "更新 / UPDATES"];
+                ui.horizontal(|ui| {
+                    for (index, label) in tabs.iter().enumerate() {
+                        let active = self.settings_tab as usize == index;
+                        if flat_button(ui, label, if active { theme_accent() } else { theme_faint() }).clicked() {
+                            self.settings_tab = index as u8;
+                        }
+                    }
+                });
+                ui.add_space(8.0);
+                egui::ScrollArea::vertical().max_height(height - 150.0).show(ui, |ui| {
+                    match self.settings_tab {
+                        0 => {
+                            ui.label(RichText::new("主题 / THEME").font(cz_mono(12.0)).color(theme_faint()));
+                            egui::Grid::new("cz_settings_themes").num_columns(4).spacing(egui::vec2(8.0, 8.0)).show(ui, |ui| {
+                                for (index, kind) in ThemeKind::ALL.iter().enumerate() {
+                                    let selected = self.theme == *kind;
+                                    if flat_button(ui, kind.short(), if selected { theme_accent() } else { theme_muted() }).clicked() {
+                                        self.change_theme(*kind, ctx);
+                                    }
+                                    if index % 4 == 3 { ui.end_row(); }
+                                }
+                            });
+                            ui.add_space(12.0);
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new("字号").font(cz_mono(12.0)).color(theme_faint()));
+                                if flat_button(ui, "−", theme_accent()).clicked() { self.adjust_font_scale(-0.05, ctx); }
+                                ui.label(RichText::new(format!("{}%", self.font_percent())).font(cz_mono(12.0)).color(theme_ink()));
+                                if flat_button(ui, "+", theme_accent()).clicked() { self.adjust_font_scale(0.05, ctx); }
+                                ui.add_space(18.0);
+                                ui.label(RichText::new("界面密度").font(cz_mono(12.0)).color(theme_faint()));
+                                if flat_button(ui, "−", theme_accent()).clicked() { self.config.density = clamp_density(self.config.density - 0.05); set_global_density(self.config.density); install_style(ctx); }
+                                ui.label(RichText::new(format!("{}%", (self.config.density * 100.0).round() as i32)).font(cz_mono(12.0)).color(theme_ink()));
+                                if flat_button(ui, "+", theme_accent()).clicked() { self.config.density = clamp_density(self.config.density + 0.05); set_global_density(self.config.density); install_style(ctx); }
+                            });
+                            ui.add_space(12.0);
+                            ui.label(RichText::new("自定义颜色 / CUSTOM PALETTE").font(cz_mono(12.0)).color(theme_faint()));
+                            ui.label(RichText::new("输入 #RRGGBB；留空使用当前主题颜色。").font(cz_mono(12.0)).color(theme_muted()));
+                            egui::Grid::new("cz_settings_colors").num_columns(2).spacing(egui::vec2(12.0, 6.0)).show(ui, |ui| {
+                                let fields = [
+                                    ("主色 / ACCENT", &mut self.config.accent_hex),
+                                    ("琥珀 / AMBER", &mut self.config.amber_hex),
+                                    ("背景 / BG", &mut self.config.bg_hex),
+                                    ("面板 / PANEL", &mut self.config.panel_hex),
+                                    ("文字 / INK", &mut self.config.ink_hex),
+                                ];
+                                for (label, value) in fields {
+                                    ui.label(RichText::new(label).font(cz_mono(12.0)).color(theme_muted()));
+                                    ui.add(egui::TextEdit::singleline(value).desired_width(180.0).font(cz_mono(12.0)).hint_text("#RRGGBB"));
+                                    ui.end_row();
+                                }
+                            });
+                            ui.horizontal(|ui| {
+                                if flat_button(ui, "[ 应用颜色 ]", theme_accent()).clicked() {
+                                    apply_custom_colors_from_config(&self.config);
+                                    install_style(ctx);
+                                }
+                                if flat_button(ui, "[ 恢复主题色 ]", theme_muted()).clicked() {
+                                    self.config.accent_hex.clear(); self.config.amber_hex.clear(); self.config.bg_hex.clear(); self.config.panel_hex.clear(); self.config.ink_hex.clear();
+                                    apply_custom_colors_from_config(&self.config);
+                                    install_style(ctx);
+                                }
+                            });
+                        }
+                        1 => {
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new("提示音效").font(cz_mono(12.0)).color(theme_muted()));
+                                if flat_button(ui, if self.sound_enabled { "开启" } else { "关闭" }, if self.sound_enabled { theme_accent() } else { theme_faint() }).clicked() { self.toggle_sound(); }
+                            });
+                            ui.add_space(8.0);
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new("AI 语音播报").font(cz_mono(12.0)).color(theme_muted()));
+                                if flat_button(ui, if self.config.voice_enabled { "开启" } else { "关闭" }, if self.config.voice_enabled { theme_accent() } else { theme_faint() }).clicked() {
+                                    self.config.voice_enabled = !self.config.voice_enabled;
+                                }
+                            });
+                            ui.add_space(8.0);
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new("音量").font(cz_mono(12.0)).color(theme_faint()));
+                                if flat_button(ui, "−", theme_accent()).clicked() { self.config.voice_volume = self.config.voice_volume.saturating_sub(5).max(10); }
+                                ui.label(RichText::new(format!("{}%", self.config.voice_volume)).font(cz_mono(12.0)).color(theme_ink()));
+                                if flat_button(ui, "+", theme_accent()).clicked() { self.config.voice_volume = self.config.voice_volume.saturating_add(5).min(100); }
+                                ui.add_space(18.0);
+                                ui.label(RichText::new("语速").font(cz_mono(12.0)).color(theme_faint()));
+                                if flat_button(ui, "−", theme_accent()).clicked() { self.config.voice_rate = (self.config.voice_rate - 1).max(-10); }
+                                ui.label(RichText::new(format!("{:+}", self.config.voice_rate)).font(cz_mono(12.0)).color(theme_ink()));
+                                if flat_button(ui, "+", theme_accent()).clicked() { self.config.voice_rate = (self.config.voice_rate + 1).min(10); }
+                            });
+                            ui.add_space(8.0);
+                            ui.label(RichText::new("语音名称").font(cz_mono(12.0)).color(theme_faint()));
+                            ui.add(egui::TextEdit::singleline(&mut self.config.voice_name).desired_width(320.0).font(cz_mono(12.0)).hint_text("留空自动选择中文语音，例如 Microsoft Huihui"));
+                            ui.add_space(6.0);
+                            if flat_button(ui, "[ 试听语音 ]", theme_accent()).clicked() {
+                                self.speak("现场终端语音播报已接入。新的救援信号等待响应。");
+                            }
+                        }
+                        2 => {
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new("警告弹窗").font(cz_mono(12.0)).color(theme_muted()));
+                                if flat_button(ui, if self.config.alerts_enabled { "开启" } else { "关闭" }, if self.config.alerts_enabled { theme_accent() } else { theme_faint() }).clicked() {
+                                    self.config.alerts_enabled = !self.config.alerts_enabled;
+                                }
+                            });
+                            ui.add_space(8.0);
+                            ui.label(RichText::new("测试不同类型").font(cz_mono(12.0)).color(theme_faint()));
+                            for kind in AlertKind::all() {
+                                if flat_button(ui, kind.label(), kind.tone()).clicked() {
+                                    self.alert = Some(AlertPopup { kind, title: kind.label().to_owned(), body: "这是一个现场终端警告弹窗测试。点击任意空白处关闭。".to_owned(), started: Instant::now() });
+                                }
+                            }
+                            ui.add_space(8.0);
+                            ui.label(RichText::new("弹窗风格会跟随主题、告警类型和闪烁动画变化。").font(cz_mono(12.0)).color(theme_muted()));
+                        }
+                        _ => {
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new("自动更新").font(cz_mono(12.0)).color(theme_muted()));
+                                if flat_button(ui, if self.config.auto_update { "全自动" } else { "手动确认" }, if self.config.auto_update { theme_accent() } else { theme_faint() }).clicked() {
+                                    self.config.auto_update = !self.config.auto_update;
+                                }
+                            });
+                            ui.add_space(8.0);
+                            ui.label(RichText::new(format!("当前版本 v{}", env!("CARGO_PKG_VERSION"))).font(cz_mono(12.0)).color(theme_ink()));
+                            ui.label(RichText::new("检测到 GitHub 新版本后，会下载、校验、替换旧程序并自动重启。").font(cz_mono(12.0)).color(theme_muted()));
+                            ui.add_space(10.0);
+                            if flat_button(ui, "[ 立即检查更新 ]", theme_accent()).clicked() {
+                                self.update_check_started = false;
+                                self.update_last_check = Instant::now() - Duration::from_secs(3600);
+                                self.update_phase = UpdatePhase::Hidden;
+                            }
+                        }
+                    }
+                });
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("A:\\CZ\\SETTINGS> _").font(cz_mono(12.0)).color(theme_faint()));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if flat_button(ui, "关闭 / ESC", theme_muted()).clicked() { close = true; }
+                    });
+                });
+            });
+        if close {
+            self.show_settings = false;
+            self.config.accent_hex = self.config.accent_hex.trim().to_owned();
+            save_config(&self.config);
+        }
     }
 
     fn user_name(&self) -> String {
@@ -3914,7 +4415,7 @@ impl CompanionApp {
                                             ui.horizontal(|ui| {
                                                 let mut crew = self.draft.crew;
                                                 if cz_micro_button(ui, "−", MUTED).clicked() { crew = (crew - 1).max(1); }
-                                                ui.add(egui::DragValue::new(&mut crew).range(1..=9999).speed(1.0));
+                                                ui.label(RichText::new(format!("{:04}", crew)).font(cz_mono(12.0)).color(INK_SOFT));
                                                 if cz_micro_button(ui, "+", MUTED).clicked() { crew = (crew + 1).min(9999); }
                                                 self.draft.crew = crew;
                                                 ui.label(RichText::new("最大 9999 人").font(cz_mono(12.0)).color(FAINT));
@@ -4739,6 +5240,13 @@ impl CompanionApp {
                     });
                 });
                 ui.horizontal(|ui| {
+                    ui.label(RichText::new("终端设置").font(cz_mono(12.0)).color(FAINT));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.add_space(8.0);
+                        if flat_button(ui, "打开设置 ›", accent()).clicked() { self.show_settings = true; }
+                    });
+                });
+                ui.horizontal(|ui| {
                     ui.label(RichText::new("视觉系统").font(cz_mono(12.0)).color(FAINT));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         ui.add_space(8.0);
@@ -5104,6 +5612,33 @@ fn parse_version(value: &str) -> Option<(u32, u32, u32)> {
 
 fn normalize_sha(value: &str) -> String {
     value.trim().trim_start_matches("sha256:").to_ascii_lowercase()
+}
+
+fn cleanup_update_artifacts() {
+    let current = std::env::current_exe().ok();
+    let mut dirs = vec![
+        std::env::temp_dir().join("CodeZeroCompanion-update"),
+        std::env::temp_dir().join("CodeZeroCompanion-update-fallback"),
+        std::env::temp_dir().join("CodeZeroCompanion-update-exe"),
+        config_dir().join("updates"),
+    ];
+    if let Some(parent) = current.as_ref().and_then(|path| path.parent()) {
+        dirs.push(parent.join(".codezero-update"));
+        if let Ok(entries) = fs::read_dir(parent) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                let name = path.file_name().and_then(|value| value.to_str()).unwrap_or("");
+                if name.ends_with(".old") || name == "update-error.log" || name == "CodeZeroCompanion-updater.exe" {
+                    let _ = fs::remove_file(path);
+                }
+            }
+        }
+    }
+    for dir in dirs {
+        if dir.exists() {
+            let _ = fs::remove_dir_all(&dir);
+        }
+    }
 }
 
 fn prepare_update_dir() -> Result<PathBuf, String> {
@@ -5651,7 +6186,9 @@ impl eframe::App for CompanionApp {
             self.toggle_fullscreen(ctx);
         }
         if ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
-            if self.show_request { self.show_request = false; }
+            if self.show_settings { self.show_settings = false; save_config(&self.config); }
+            else if self.alert.is_some() { self.alert = None; }
+            else if self.show_request { self.show_request = false; }
             else if self.brief_target.is_some() { self.brief_target = None; }
             else if self.complete_target.is_some() { self.complete_target = None; self.action_error = None; }
             else if self.rate_target.is_some() { self.rate_target = None; self.action_error = None; }
@@ -5661,13 +6198,17 @@ impl eframe::App for CompanionApp {
             else if self.show_themes { self.show_themes = false; }
             else if self.fullscreen { self.toggle_fullscreen(ctx); }
         }
-        let overlay_open = self.show_themes || self.show_request || self.brief_target.is_some() || self.complete_target.is_some() || self.rate_target.is_some() || self.cancel_target.is_some() || self.handover_target.is_some() || self.show_log;
+        let overlay_open = self.show_themes || self.show_settings || self.alert.is_some() || self.show_request || self.brief_target.is_some() || self.complete_target.is_some() || self.rate_target.is_some() || self.cancel_target.is_some() || self.handover_target.is_some() || self.show_log;
         if !overlay_open && ctx.input(|input| (input.modifiers.command || input.modifiers.ctrl) && input.key_pressed(egui::Key::N)) {
             self.show_request = true;
             self.action_error = None;
         }
         if ctx.input(|input| input.key_pressed(egui::Key::F10)) {
             self.show_themes = !self.show_themes;
+        }
+        if ctx.input(|input| input.key_pressed(egui::Key::F9)) {
+            self.show_settings = !self.show_settings;
+            if !self.show_settings { save_config(&self.config); }
         }
         if !overlay_open && ctx.input(|input| (input.modifiers.command || input.modifiers.ctrl) && input.key_pressed(egui::Key::L)) {
             self.show_log = true;
@@ -5714,7 +6255,9 @@ impl eframe::App for CompanionApp {
                 self.auth_overlay(ctx);
             }
             self.update_overlay(ctx);
+            self.settings_overlay(ctx);
             self.theme_overlay(ctx);
+            self.alert_overlay(ctx);
             if self.config.neural_ui { neural_ui::paint_neural_overlay(ctx); } else { paint_crt_overlay(ctx); }
             paint_window_frame(ctx);
             self.handle_window_resize(ctx);
@@ -5749,6 +6292,8 @@ impl eframe::App for CompanionApp {
         self.notice_overlay(ctx);
         self.theme_overlay(ctx);
         self.update_overlay(ctx);
+        self.settings_overlay(ctx);
+        self.alert_overlay(ctx);
         if self.config.neural_ui { neural_ui::paint_neural_overlay(ctx); } else { paint_crt_overlay(ctx); }
         paint_window_frame(ctx);
         self.handle_window_resize(ctx);
@@ -5820,8 +6365,9 @@ fn install_style(ctx: &egui::Context) {
     visuals.widgets.active.bg_stroke = Stroke::new(1.0, accent_dim());
     ctx.set_visuals(visuals);
     let mut style = (*ctx.style()).clone();
-    style.spacing.item_spacing = egui::vec2(5.0, 5.0);
-    style.spacing.button_padding = egui::vec2(8.0, 4.0);
+    let density = ui_density();
+    style.spacing.item_spacing = egui::vec2(5.0 * density, 5.0 * density);
+    style.spacing.button_padding = egui::vec2(8.0 * density, 4.0 * density);
     style.spacing.menu_margin = egui::Margin::same(6);
     style.text_styles.insert(
         egui::TextStyle::Body,
@@ -6589,6 +7135,7 @@ fn main() -> eframe::Result<()> {
         run_update_helper(&args);
     }
     let post_update = args.iter().any(|value| value == "--post-update");
+    cleanup_update_artifacts();
     let saved = load_config();
     let mut viewport = egui::ViewportBuilder::default()
         .with_inner_size(saved.window_size.map(|[w, h]| [w.max(MIN_WINDOW_WIDTH), h.max(MIN_WINDOW_HEIGHT)]).unwrap_or([1180.0, 820.0]))

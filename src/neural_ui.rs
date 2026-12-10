@@ -1414,6 +1414,8 @@ impl CompanionApp {
                             if flat_button(ui, if self.sound_enabled { "SOUND / ON" } else { "SOUND / OFF" }, if self.sound_enabled { n_accent() } else { n_faint() }).clicked() { self.toggle_sound(); }
                             ui.label(RichText::new("自动刷新").font(cz_mono(12.0)).color(n_faint()));
                         });
+                        ui.add_space(5.0);
+                        if n_button(ui, "设置 / SETTINGS", n_accent(), true).clicked() { self.show_settings = true; }
                         ui.add_space(4.0);
                         ui.label(RichText::new(format!("v{}  /  NEURAL FIELD", env!("CARGO_PKG_VERSION"))).font(cz_mono(12.0)).color(n_faint()));
                     });
