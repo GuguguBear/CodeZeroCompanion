@@ -1515,6 +1515,14 @@ enum UpdateEvent {
 }
 
 #[derive(Clone, Copy)]
+struct FullscreenTransition {
+    target: bool,
+    sent: bool,
+    started: Instant,
+    restore_maximized: bool,
+}
+
+#[derive(Clone, Copy)]
 struct ResizeDrag {
     start_pointer: egui::Pos2,
     start_outer_pos: egui::Pos2,
@@ -1595,6 +1603,8 @@ struct CompanionApp {
     font_scale: f32,
     maximized: bool,
     fullscreen: bool,
+    fullscreen_transition: Option<FullscreenTransition>,
+    fullscreen_restore_maximized: bool,
     show_themes: bool,
     sound_enabled: bool,
     brief_target: Option<serde_json::Value>,
@@ -1662,8 +1672,10 @@ impl CompanionApp {
             downed_hint: false,
             request_focus_location: false,
             font_scale: initial_font_scale,
-            maximized: initial_maximized,
+            maximized: initial_maximized && !initial_fullscreen,
             fullscreen: initial_fullscreen,
+            fullscreen_transition: None,
+            fullscreen_restore_maximized: initial_fullscreen && initial_maximized,
             show_themes: false,
             sound_enabled: initial_sound,
             brief_target: None,
@@ -3087,6 +3099,7 @@ impl CompanionApp {
     }
 
     fn maybe_save_geometry(&mut self, ctx: &egui::Context) {
+        if self.fullscreen_transition.is_some() { return; }
         if self.geometry_saved_at.elapsed() < Duration::from_millis(650) {
             return;
         }
@@ -3135,13 +3148,74 @@ impl CompanionApp {
     }
 
     fn toggle_fullscreen(&mut self, ctx: &egui::Context) {
-        self.fullscreen = !self.fullscreen;
-        self.config.window_fullscreen = self.fullscreen;
+        if self.fullscreen_transition.is_some() {
+            return;
+        }
+        let target = !self.fullscreen;
+        if target {
+            // A maximized Win32 window can ignore the fullscreen request and
+            // leave the taskbar strip exposed. Restore to normal first, then
+            // apply fullscreen on a later frame so the window state settles.
+            self.fullscreen_restore_maximized = self.maximized;
+            if self.maximized {
+                self.maximized = false;
+                self.config.window_maximized = false;
+                save_config(&self.config);
+                ctx.send_viewport_cmd(ViewportCommand::Maximized(false));
+            }
+        }
+        self.fullscreen = target;
+        self.config.window_fullscreen = target;
         save_config(&self.config);
-        ctx.send_viewport_cmd(ViewportCommand::Fullscreen(self.fullscreen));
+        self.fullscreen_transition = Some(FullscreenTransition {
+            target,
+            sent: false,
+            started: Instant::now(),
+            restore_maximized: self.fullscreen_restore_maximized,
+        });
+        ctx.request_repaint();
         if self.config.neural_ui {
             install_style(ctx);
         }
+    }
+
+    fn poll_fullscreen_transition(&mut self, ctx: &egui::Context) {
+        let Some(mut transition) = self.fullscreen_transition else { return; };
+        let info = ctx.input(|input| input.viewport().clone());
+        let actual = info.fullscreen.unwrap_or(false);
+        let elapsed = transition.started.elapsed();
+        if !transition.sent {
+            if elapsed >= Duration::from_millis(140) {
+                ctx.send_viewport_cmd(ViewportCommand::Fullscreen(transition.target));
+                transition.sent = true;
+                self.fullscreen_transition = Some(transition);
+            }
+            ctx.request_repaint_after(Duration::from_millis(30));
+            return;
+        }
+        if actual == transition.target {
+            self.fullscreen = transition.target;
+            self.config.window_fullscreen = transition.target;
+            if !transition.target {
+                if transition.restore_maximized {
+                    self.maximized = true;
+                    self.config.window_maximized = true;
+                    ctx.send_viewport_cmd(ViewportCommand::Maximized(true));
+                }
+                self.fullscreen_restore_maximized = false;
+            }
+            self.fullscreen_transition = None;
+            save_config(&self.config);
+            return;
+        }
+        if elapsed >= Duration::from_millis(2600) {
+            self.fullscreen = actual;
+            self.config.window_fullscreen = actual;
+            self.fullscreen_transition = None;
+            save_config(&self.config);
+            return;
+        }
+        ctx.request_repaint_after(Duration::from_millis(30));
     }
 
     fn change_theme(&mut self, theme: ThemeKind, ctx: &egui::Context) {
@@ -5495,6 +5569,7 @@ impl eframe::App for CompanionApp {
         self.poll_social();
         self.poll_actions();
         self.poll_tray(ctx);
+        self.poll_fullscreen_transition(ctx);
         self.poll_sse();
         self.poll_update(ctx);
         self.enforce_min_window(ctx);
@@ -6454,7 +6529,7 @@ fn main() -> eframe::Result<()> {
             viewport = viewport.with_position([x, y]);
         }
     }
-    if saved.window_maximized {
+    if saved.window_maximized && !saved.window_fullscreen {
         viewport = viewport.with_maximized(true);
     }
     if saved.window_fullscreen {
