@@ -77,6 +77,33 @@ fn n_kv(ui: &mut egui::Ui, label: &str, value: &str, tone: Color32) {
     ui.add_space(2.0);
 }
 
+fn n_uec_sparkline(ui: &mut egui::Ui, points: &[f64], tone: Color32) {
+    let width = ui.available_width().max(80.0);
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, 38.0), Sense::hover());
+    let painter = ui.painter().with_clip_rect(rect);
+    for i in 1..3 {
+        let y = rect.top() + rect.height() * i as f32 / 3.0;
+        painter.line_segment([egui::pos2(rect.left(), y), egui::pos2(rect.right(), y)], Stroke::new(0.6, n_alpha(n_faint(), 24)));
+    }
+    if points.len() < 2 {
+        painter.text(rect.center(), Align2::CENTER_CENTER, "NO SERIES", cz_mono(10.0), n_faint());
+        return;
+    }
+    let min = points.iter().copied().fold(f64::INFINITY, f64::min);
+    let max = points.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    let span = (max - min).max(0.01);
+    let mut line = Vec::with_capacity(points.len());
+    for (index, value) in points.iter().enumerate() {
+        let x = rect.left() + rect.width() * index as f32 / (points.len() - 1) as f32;
+        let y = rect.bottom() - 3.0 - ((*value - min) / span) as f32 * (rect.height() - 6.0);
+        line.push(egui::pos2(x, y));
+    }
+    painter.add(egui::Shape::line(line.clone(), Stroke::new(1.25, n_alpha(tone, 210))));
+    if let Some(last) = line.last() {
+        painter.circle_filled(*last, 2.2, tone);
+    }
+}
+
 fn n_chip(ui: &mut egui::Ui, label: &str, value: &str, tone: Color32) {
     egui::Frame::none()
         .fill(n_alpha(tone, 14))
@@ -1498,6 +1525,47 @@ impl CompanionApp {
         });
     }
 
+    fn neural_uec_card(&mut self, ui: &mut egui::Ui) {
+        let value = self.uec_index.clone();
+        n_card(ui, "UEC INDEX", "购买力指数", n_amber(), |ui| {
+            let Some(value) = value else {
+                ui.label(RichText::new("同步 UEX 货币指数...").font(cz_mono(12.0)).color(n_faint()));
+                return;
+            };
+            let index = value.get("index").and_then(|row| row.as_f64()).unwrap_or(0.0);
+            let change = value.get("change").and_then(|row| row.as_f64()).unwrap_or(0.0);
+            let change_pct = value.get("changePct").and_then(|row| row.as_f64()).unwrap_or(0.0);
+            let since = value.get("sinceBasePct").and_then(|row| row.as_f64()).unwrap_or(index - 100.0);
+            let components = value.get("components").and_then(|row| row.as_u64()).unwrap_or(0);
+            let window = value.get("windowDays").and_then(|row| row.as_u64()).unwrap_or(7);
+            let tone = if change < 0.0 { n_signal() } else { n_accent() };
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(format!("{:.2}", index)).font(cz_display(29.0)).color(n_white()).strong());
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.label(RichText::new(format!("{:+.2}%", change_pct)).font(cz_mono(12.0)).color(tone));
+                    ui.label(RichText::new(format!("{} {:+.2}", if change < 0.0 { "▼" } else { "▲" }, change)).font(cz_mono(12.0)).color(tone).strong());
+                });
+            });
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("自 2023-12 = 100").font(cz_mono(10.5)).color(n_faint()));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.label(RichText::new(format!("{:+.2}%", since)).font(cz_mono(12.0)).color(if since >= 0.0 { n_accent() } else { n_signal() }));
+                });
+            });
+            let points: Vec<f64> = value.get("history").and_then(|row| row.as_array()).map(|rows| {
+                rows.iter().filter_map(|row| row.get("v").and_then(|v| v.as_f64())).collect()
+            }).unwrap_or_default();
+            n_uec_sparkline(ui, &points, tone);
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(format!("{} 商品", components)).font(cz_mono(10.5)).color(n_faint()));
+                ui.label(RichText::new(format!("· {}d avg", window)).font(cz_mono(10.5)).color(n_faint()));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.label(RichText::new("UEX ↗").font(cz_mono(10.5)).color(n_alpha(n_amber(), 180)));
+                });
+            });
+        });
+    }
+
     fn neural_activity_card(&mut self, ui: &mut egui::Ui) {
         let activity = self.dashboard.as_ref().and_then(|value| value.get("activity")).and_then(|value| value.as_array()).cloned().unwrap_or_default();
         n_card(ui, "NETWORK WIRE", "实时动态", n_accent(), |ui| {
@@ -1559,6 +1627,7 @@ impl CompanionApp {
                     ui.set_width((ui.available_width() - 10.0).max(120.0));
                     self.neural_signal_card(ui, &open);
                     self.neural_market_card(ui);
+                    self.neural_uec_card(ui);
                     self.neural_activity_card(ui);
                     self.neural_network_card(ui);
                     if let Some(lottery) = lottery {

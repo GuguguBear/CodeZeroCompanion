@@ -1395,6 +1395,11 @@ impl CompanionApi {
         self.send(self.agent.get(&url), None)
     }
 
+    fn uec_index(&self) -> Result<serde_json::Value, String> {
+        let url = format!("{}/api/companion/uec-index", self.base);
+        self.send(self.agent.get(&url), None)
+    }
+
     fn fetch_avatar(&self, path: &str) -> Result<Vec<u8>, String> {
         let path = path.trim();
         if path.is_empty() { return Err("空头像地址".to_owned()); }
@@ -1753,6 +1758,10 @@ struct CompanionApp {
     ticker_offset: f32,
     ticker_signature: String,
     ticker_last_frame: Instant,
+    uec_index: Option<serde_json::Value>,
+    uec_rx: Option<Receiver<Result<serde_json::Value, String>>>,
+    uec_inflight: bool,
+    uec_last_poll: Instant,
     poll_inflight: bool,
     sse_rx: Option<Receiver<SseSignal>>,
     sse_stop: Option<Arc<AtomicBool>>,
@@ -1926,6 +1935,10 @@ impl CompanionApp {
             ticker_offset: 0.0,
             ticker_signature: String::new(),
             ticker_last_frame: Instant::now(),
+            uec_index: None,
+            uec_rx: None,
+            uec_inflight: false,
+            uec_last_poll: Instant::now() - Duration::from_secs(3600),
             poll_inflight: false,
             sse_rx: None,
             sse_stop: None,
@@ -2490,6 +2503,40 @@ impl CompanionApp {
                 self.ticker_rx = None;
                 self.ticker_inflight = false;
                 self.ticker_started = Instant::now();
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => {}
+        }
+    }
+
+    fn spawn_uec_poll(&mut self) {
+        if self.auth_phase != AuthPhase::Granted || self.uec_inflight {
+            return;
+        }
+        if self.uec_last_poll.elapsed() < Duration::from_secs(30 * 60) {
+            return;
+        }
+        let api = self.api.clone();
+        let (tx, rx) = channel();
+        self.uec_rx = Some(rx);
+        self.uec_inflight = true;
+        std::thread::spawn(move || {
+            let _ = tx.send(api.uec_index());
+        });
+    }
+
+    fn poll_uec(&mut self) {
+        let Some(rx) = &self.uec_rx else { return };
+        match rx.try_recv() {
+            Ok(Ok(value)) => {
+                self.uec_rx = None;
+                self.uec_inflight = false;
+                self.uec_last_poll = Instant::now();
+                self.uec_index = Some(value);
+            }
+            Ok(Err(_)) | Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                self.uec_rx = None;
+                self.uec_inflight = false;
+                self.uec_last_poll = Instant::now();
             }
             Err(std::sync::mpsc::TryRecvError::Empty) => {}
         }
@@ -5216,6 +5263,23 @@ impl CompanionApp {
                     let code = mission.get("code").and_then(|value| value.as_str()).unwrap_or("任务");
                     ui.label(RichText::new(format!("进行中 / {code} / 响应中")).font(cz_mono(12.0)).color(accent()));
                 }
+                if let Some(uec) = self.uec_index.clone() {
+                    cz_section(ui, "06", "UEC 指数", "购买力");
+                    ui.add_space(2.0);
+                    let index = uec.get("index").and_then(|row| row.as_f64()).unwrap_or(0.0);
+                    let change = uec.get("change").and_then(|row| row.as_f64()).unwrap_or(0.0);
+                    let pct = uec.get("changePct").and_then(|row| row.as_f64()).unwrap_or(0.0);
+                    let since = uec.get("sinceBasePct").and_then(|row| row.as_f64()).unwrap_or(index - 100.0);
+                    let tone = if change < 0.0 { danger() } else { accent() };
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(format!("{:.2}", index)).font(cz_display(26.0)).color(INK).strong());
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            ui.label(RichText::new(format!("{:+.2} / {:+.2}%", change, pct)).font(cz_mono(12.0)).color(tone));
+                        });
+                    });
+                    ui.label(RichText::new(format!("自 2023-12 基准 100 / {:+.2}%", since)).font(cz_mono(11.0)).color(FAINT));
+                    ui.add_space(2.0);
+                }
                 let dock = ui.available_height() - 104.0;
                 if dock > 0.0 { ui.add_space(dock); }
                 cz_section(ui, "07", "设置", "本地");
@@ -6192,6 +6256,7 @@ impl eframe::App for CompanionApp {
         self.poll_auth();
         self.poll_dashboard();
         self.poll_ticker();
+        self.poll_uec();
         self.ensure_avatar(ctx);
         self.poll_social();
         self.poll_actions();
@@ -6203,6 +6268,7 @@ impl eframe::App for CompanionApp {
         self.spawn_poll();
         self.spawn_social_poll();
         self.spawn_ticker_poll();
+        self.spawn_uec_poll();
         if ctx.input(|input| input.key_pressed(egui::Key::F11)) {
             self.toggle_fullscreen(ctx);
         }
