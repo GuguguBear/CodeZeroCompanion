@@ -1024,7 +1024,7 @@ impl CompanionApp {
                     });
 
                     n_card(ui, "QUICK LINK", "现场动作", N_MINT, |ui| {
-                        if n_button(ui, "+  发布急救信标", N_SIGNAL, true).clicked() {
+                        if n_button(ui, "+  发布信标", N_SIGNAL, true).clicked() {
                             self.action_error = None;
                             self.show_request = true;
                         }
