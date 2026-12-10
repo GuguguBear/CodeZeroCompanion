@@ -1218,7 +1218,7 @@ impl CompanionApp {
         egui::SidePanel::left("neural_left_rail")
             .exact_width(rail_w)
             .resizable(false)
-            .frame(egui::Frame::none().fill(Color32::from_rgba_unmultiplied(3, 8, 10, 196)).inner_margin(egui::Margin::symmetric(8, 0)))
+            .frame(egui::Frame::none().fill(Color32::from_rgba_unmultiplied(3, 8, 10, 196)).inner_margin(egui::Margin { left: 8, right: 16, top: 0, bottom: 0 }))
             .show(ctx, |ui| {
                 ui.add_space(11.0);
                 egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
@@ -1454,7 +1454,7 @@ impl CompanionApp {
         egui::SidePanel::right("neural_right_rail")
             .exact_width(rail_w)
             .resizable(false)
-            .frame(egui::Frame::none().fill(Color32::from_rgba_unmultiplied(3, 8, 10, 196)).inner_margin(egui::Margin::symmetric(8, 0)))
+            .frame(egui::Frame::none().fill(Color32::from_rgba_unmultiplied(3, 8, 10, 196)).inner_margin(egui::Margin { left: 8, right: 16, top: 0, bottom: 0 }))
             .show(ctx, |ui| {
                 ui.add_space(11.0);
                 egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
