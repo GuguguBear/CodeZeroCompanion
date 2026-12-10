@@ -50,6 +50,14 @@ fn n_card(ui: &mut egui::Ui, title: &str, sub: &str, tone: Color32, add: impl Fn
         ui.set_width(ui.available_width().max(80.0));
         let glass = ui.max_rect();
         let glow = ui.painter();
+        if let Some(texture) = super::cinematic_panel_texture() {
+            glow.image(
+                texture.id(),
+                glass,
+                Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                Color32::from_rgba_unmultiplied(255, 255, 255, 64),
+            );
+        }
         glow.rect_filled(
             Rect::from_min_max(glass.min, egui::pos2(glass.right(), glass.top() + glass.height() * 0.20)),
             0.0,

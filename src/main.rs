@@ -1868,6 +1868,7 @@ impl CompanionApp {
         let cinematic_cold = load_cinematic_texture(&cc.egui_ctx, include_bytes!("../assets/cinematic/bg_observation_cold.jpg"), "cz-cinematic-cold");
         let cinematic_violet = load_cinematic_texture(&cc.egui_ctx, include_bytes!("../assets/cinematic/bg_observation_violet.jpg"), "cz-cinematic-violet");
         let cinematic_core = load_cinematic_texture(&cc.egui_ctx, include_bytes!("../assets/cinematic/core_gyro.png"), "cz-cinematic-core");
+        set_cinematic_panel_texture(load_cinematic_texture(&cc.egui_ctx, include_bytes!("../assets/cinematic/panel_glass.png"), "cz-cinematic-panel"));
         let alert_backdrop = load_cinematic_texture(&cc.egui_ctx, include_bytes!("../assets/cinematic/alert_breach.jpg"), "cz-alert-backdrop");
         let tray_icon = load_tray_icon();
         let path_edit = config.log_path.clone();
@@ -6529,6 +6530,20 @@ fn install_style(ctx: &egui::Context) {
         FontId::new(17.0 * font_scale(), FontFamily::Proportional),
     );
     ctx.set_style(style);
+}
+
+static CINEMATIC_PANEL: OnceLock<RwLock<Option<TextureHandle>>> = OnceLock::new();
+
+fn set_cinematic_panel_texture(texture: Option<TextureHandle>) {
+    let cell = CINEMATIC_PANEL.get_or_init(|| RwLock::new(None));
+    if let Ok(mut current) = cell.write() { *current = texture; }
+}
+
+pub(crate) fn cinematic_panel_texture() -> Option<TextureHandle> {
+    CINEMATIC_PANEL.get_or_init(|| RwLock::new(None))
+        .read()
+        .ok()
+        .and_then(|current| current.clone())
 }
 
 fn load_cinematic_texture(ctx: &egui::Context, bytes: &[u8], name: &'static str) -> Option<TextureHandle> {
