@@ -3619,13 +3619,13 @@ impl CompanionApp {
             .show(ctx, |ui| {
                 let (rect, response) = ui.allocate_exact_size(screen.size(), Sense::click());
                 let p = ui.painter();
-                p.rect_filled(rect, 0.0, Color32::from_rgba_unmultiplied(1, 3, 5, (205.0 * fade) as u8));
-                // Simulated depth-of-field light pools behind the panel.
-                for i in 0..7 {
+                p.rect_filled(rect, 0.0, Color32::from_rgba_unmultiplied(1, 3, 5, (232.0 * fade) as u8));
+                // Defocused bokeh: small, dim light pools, never large opaque discs.
+                for i in 0..6 {
                     let x = screen.left() + screen.width() * bg_hash(i * 31 + 9);
                     let y = screen.top() + screen.height() * bg_hash(i * 47 + 3);
-                    let radius = 100.0 + bg_hash(i * 13 + 2) * 260.0;
-                    let alpha = ((7.0 + bg_hash(i * 19 + 7) * 12.0) * fade * flicker) as u8;
+                    let radius = 34.0 + bg_hash(i * 13 + 2) * 72.0;
+                    let alpha = ((2.0 + bg_hash(i * 19 + 7) * 3.0) * fade * flicker) as u8;
                     p.circle_filled(egui::pos2(x, y), radius, Color32::from_rgba_unmultiplied(tone.r(), tone.g(), tone.b(), alpha));
                 }
                 for y in (screen.top() as i32..screen.bottom() as i32).step_by(4) {
@@ -3633,7 +3633,7 @@ impl CompanionApp {
                 }
                 let scan_y = screen.top() + (age * screen.height() * 0.42).rem_euclid(screen.height());
                 p.rect_filled(Rect::from_min_max(egui::pos2(screen.left(), scan_y), egui::pos2(screen.right(), scan_y + 2.0)), 0.0, Color32::from_rgba_unmultiplied(tone.r(), tone.g(), tone.b(), 72));
-                if response.clicked() { dismiss = true; }
+                if response.clicked() && age > 0.35 { dismiss = true; }
             });
         let width = (screen.width() - 120.0).clamp(560.0, 700.0);
         let started = alert.started;
@@ -3645,7 +3645,7 @@ impl CompanionApp {
             .anchor(Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
             .show(ctx, |ui| {
                 egui::Frame::none()
-                    .fill(Color32::from_rgba_unmultiplied(5, 12, 15, (248.0 * fade) as u8))
+                    .fill(Color32::from_rgb(5, 12, 15))
                     .stroke(Stroke::new(1.0 + flicker * 0.7, tone))
                     .inner_margin(egui::Margin::symmetric(24, 20))
                     .show(ui, |ui| {
@@ -6257,9 +6257,9 @@ impl eframe::App for CompanionApp {
             self.update_overlay(ctx);
             self.settings_overlay(ctx);
             self.theme_overlay(ctx);
-            self.alert_overlay(ctx);
             if self.config.neural_ui { neural_ui::paint_neural_overlay(ctx); } else { paint_crt_overlay(ctx); }
             paint_window_frame(ctx);
+            self.alert_overlay(ctx);
             self.handle_window_resize(ctx);
             self.maybe_save_geometry(ctx);
             ctx.request_repaint_after(Duration::from_millis(if auth_active { 16 } else { 33 }));
@@ -6293,9 +6293,9 @@ impl eframe::App for CompanionApp {
         self.theme_overlay(ctx);
         self.update_overlay(ctx);
         self.settings_overlay(ctx);
-        self.alert_overlay(ctx);
         if self.config.neural_ui { neural_ui::paint_neural_overlay(ctx); } else { paint_crt_overlay(ctx); }
         paint_window_frame(ctx);
+        self.alert_overlay(ctx);
         self.handle_window_resize(ctx);
         self.maybe_save_geometry(ctx);
         ctx.request_repaint_after(Duration::from_millis(33));
