@@ -1253,20 +1253,16 @@ impl CompanionApp {
                     }
                 }
                 if let Some(items) = value.get("uex").and_then(|value| value.get("items")).and_then(|value| value.as_array()) {
-                    for item in items.iter().take(20) {
+                    for item in items.iter().take(200) {
                         let code = item.get("code").and_then(|value| value.as_str()).unwrap_or("UEX").to_owned();
-                        let name = item.get("name").and_then(|value| value.as_str()).unwrap_or("").to_owned();
                         let price = item.get("price").and_then(|value| value.as_f64()).unwrap_or(0.0);
-                        let change = item.get("changePct").and_then(|value| value.as_f64()).unwrap_or(0.0);
+                        let label = item.get("priceLabel").and_then(|value| value.as_str()).filter(|value| !value.is_empty()).map(str::to_owned).unwrap_or_else(|| {
+                            if price > 0.0 { format!("{:.0}", price) } else { "—".to_owned() }
+                        });
                         pieces.push(Piece { text: code, color: n_amber(), url: String::new() });
                         pieces.push(Piece { text: " ".to_owned(), color: n_faint(), url: String::new() });
-                        pieces.push(Piece { text: name, color: n_faint(), url: String::new() });
-                        pieces.push(Piece { text: " ".to_owned(), color: n_faint(), url: String::new() });
-                        pieces.push(Piece { text: format!("{price:.0}"), color: n_white(), url: String::new() });
-                        let change_color = if change > 0.0 { n_accent() } else if change < 0.0 { n_signal() } else { n_faint() };
-                        let arrow = if change > 0.0 { " ▲" } else if change < 0.0 { " ▼" } else { " ·" };
-                        pieces.push(Piece { text: format!("{arrow}{:.1}%", change.abs()), color: change_color, url: String::new() });
-                        pieces.push(Piece { text: "  ◆  ".to_owned(), color: n_alpha(n_amber(), 110), url: String::new() });
+                        pieces.push(Piece { text: label, color: if price > 0.0 { n_white() } else { n_faint() }, url: String::new() });
+                        pieces.push(Piece { text: "  ·  ".to_owned(), color: n_alpha(n_amber(), 90), url: String::new() });
                     }
                 }
             }
@@ -1293,8 +1289,7 @@ impl CompanionApp {
         }
         let clip = ui.painter().with_clip_rect(rect);
         let mut cycle_start = rect.left() - self.ticker_offset;
-        let mut guard = 0;
-        while cycle_start < rect.right() && guard < 8 {
+        while cycle_start < rect.right() {
             let mut x = cycle_start;
             for (piece, width) in pieces.iter().zip(widths.iter()) {
                 if x + *width > rect.left() - 1.0 && x < rect.right() + 1.0 {
@@ -1303,7 +1298,6 @@ impl CompanionApp {
                 x += *width;
             }
             cycle_start += total_width;
-            guard += 1;
         }
         if let Some(pointer) = response.hover_pos() {
             let cycle_x = pointer.x - rect.left() + self.ticker_offset;
