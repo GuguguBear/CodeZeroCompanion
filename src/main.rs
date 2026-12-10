@@ -6369,6 +6369,11 @@ fn install_style(ctx: &egui::Context) {
     style.spacing.item_spacing = egui::vec2(5.0 * density, 5.0 * density);
     style.spacing.button_padding = egui::vec2(8.0 * density, 4.0 * density);
     style.spacing.menu_margin = egui::Margin::same(6);
+    style.spacing.scroll.floating = false;
+    style.spacing.scroll.bar_width = 6.0;
+    style.spacing.scroll.floating_width = 6.0;
+    style.spacing.scroll.bar_inner_margin = 2.0;
+    style.spacing.scroll.bar_outer_margin = 2.0;
     style.text_styles.insert(
         egui::TextStyle::Body,
         FontId::new(13.0 * font_scale(), FontFamily::Monospace),
