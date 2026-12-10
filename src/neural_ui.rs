@@ -48,6 +48,26 @@ fn n_card(ui: &mut egui::Ui, title: &str, sub: &str, tone: Color32, add: impl Fn
         .inner_margin(egui::Margin::symmetric(11, 9));
     frame.show(ui, |ui| {
         ui.set_width(ui.available_width().max(80.0));
+        let glass = ui.max_rect();
+        let glow = ui.painter();
+        glow.rect_filled(
+            Rect::from_min_max(glass.min, egui::pos2(glass.right(), glass.top() + glass.height() * 0.20)),
+            0.0,
+            n_alpha(tone, 5),
+        );
+        glow.line_segment([glass.left_top() + egui::vec2(1.0, 1.0), egui::pos2(glass.right() - 1.0, glass.top() + 1.0)], Stroke::new(1.0, n_alpha(tone, 28)));
+        glow.line_segment([glass.left_top() + egui::vec2(1.0, 1.0), egui::pos2(glass.left() + 1.0, glass.bottom() - 1.0)], Stroke::new(1.0, n_alpha(tone, 20)));
+        let tick = 7.0;
+        for (corner, dx, dy) in [
+            (glass.left_top(), 1.0, 1.0),
+            (glass.right_top(), -1.0, 1.0),
+            (glass.left_bottom(), 1.0, -1.0),
+            (glass.right_bottom(), -1.0, -1.0),
+        ] {
+            let p = egui::pos2(corner.x + if dx > 0.0 { 1.0 } else { -1.0 }, corner.y + if dy > 0.0 { 1.0 } else { -1.0 });
+            glow.line_segment([p, egui::pos2(p.x + dx * tick, p.y)], Stroke::new(1.0, n_alpha(tone, 42)));
+            glow.line_segment([p, egui::pos2(p.x, p.y + dy * tick)], Stroke::new(1.0, n_alpha(tone, 42)));
+        }
         ui.horizontal(|ui| {
             ui.label(RichText::new(title).font(cz_mono(12.0)).color(tone).strong());
             ui.add_space(3.0);
@@ -248,7 +268,7 @@ fn n_num(value: &serde_json::Value, key: &str) -> f64 {
     value.get(key).and_then(|item| item.as_f64()).unwrap_or(0.0)
 }
 
-pub fn paint_neural_space(ctx: &egui::Context) {
+pub fn paint_neural_space(ctx: &egui::Context, cinematic: Option<&TextureHandle>) {
     let painter = ctx.layer_painter(egui::LayerId::background());
     let rect = ctx.screen_rect();
     let time = ctx.input(|input| input.time) as f32;
@@ -258,22 +278,52 @@ pub fn paint_neural_space(ctx: &egui::Context) {
     let width = rect.width().max(1.0);
     let height = rect.height().max(1.0);
 
+    if let Some(texture) = cinematic {
+        let theme = active_theme();
+        let alpha = if theme == ThemeKind::Minimal { 196 } else { 224 };
+        let pointer = ctx.input(|input| input.pointer.hover_pos()).unwrap_or(rect.center());
+        let drift_x = (time * 0.022).sin() * 5.0 + (pointer.x - rect.center().x) / width * 12.0;
+        let drift_y = (time * 0.017).cos() * 3.5 + (pointer.y - rect.center().y) / height * 7.0;
+        let zoom = 1.065 + (time * 0.035).sin() * 0.006;
+        let image_rect = egui::Rect::from_center_size(rect.center() + egui::vec2(drift_x, drift_y), rect.size() * zoom);
+        painter.image(
+            texture.id(),
+            image_rect,
+            egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+            Color32::from_rgba_unmultiplied(255, 255, 255, alpha),
+        );
+        painter.rect_filled(rect, 0.0, Color32::from_rgba_unmultiplied(1, 4, 6, if theme == ThemeKind::Minimal { 96 } else { 66 }));
+        painter.rect_filled(
+            egui::Rect::from_min_max(rect.min, egui::pos2(rect.right(), rect.top() + height * 0.20)),
+            0.0,
+            Color32::from_rgba_unmultiplied(0, 2, 4, 118),
+        );
+        painter.rect_filled(
+            egui::Rect::from_min_max(egui::pos2(rect.left(), rect.bottom() - height * 0.24), rect.max),
+            0.0,
+            Color32::from_rgba_unmultiplied(0, 2, 4, 158),
+        );
+        painter.rect_filled(rect, 0.0, n_alpha(n_accent(), 6));
+    }
+
     // Deep-space falloff, built from layered translucent ellipses.
+    if cinematic.is_none() {
     for layer in 0..22 {
         let f = layer as f32 / 21.0;
         let radius = width * (0.18 + f * 0.62);
         let alpha = (12.0 * (1.0 - f).powf(1.7)).max(0.0) as u8;
         painter.circle_filled(egui::pos2(left + width * 0.58, top + height * 0.42), radius, Color32::from_rgba_unmultiplied(12, 50, 54, alpha));
     }
+    }
 
     paint_theme_atmosphere(&painter, rect, time);
 
     // Quiet engineering grid, tuned by the active visual system.
     let grid_alpha = match active_theme() {
-        ThemeKind::Blueprint => 18,
+        ThemeKind::Blueprint => if cinematic.is_some() { 6 } else { 18 },
         ThemeKind::Minimal => 3,
-        ThemeKind::Phosphor => 5,
-        _ => 8,
+        ThemeKind::Phosphor => 3,
+        _ => if cinematic.is_some() { 4 } else { 8 },
     };
     let grid = n_alpha(n_accent(), grid_alpha);
     let step = 56.0;
@@ -288,13 +338,16 @@ pub fn paint_neural_space(ctx: &egui::Context) {
         y += step;
     }
 
-    // Sparse stars, deterministic and slow.
+    // Sparse stars, deterministic and slow. The Blender backdrop already
+    // carries its own star field, so only add a few drifting telemetry dots.
+    if cinematic.is_none() {
     for i in 0..84 {
         let sx = left + n_hash(i * 31 + 7) * width;
         let sy = top + n_hash(i * 61 + 13) * height;
         let twinkle = 0.35 + 0.65 * ((time * (0.18 + n_hash(i * 17 + 3) * 0.3) + n_hash(i + 2) * TAU).sin() * 0.5 + 0.5);
         let color = if i % 17 == 0 { n_alpha(n_signal(), (twinkle * 55.0) as u8) } else if i % 7 == 0 { n_alpha(n_accent(), (twinkle * 70.0) as u8) } else { n_alpha(n_white(), (twinkle * 38.0) as u8) };
         painter.circle_filled(egui::pos2(sx, sy), 0.7 + n_hash(i * 5 + 19) * 1.1, color);
+    }
     }
 
     // Instrument horizon.
@@ -601,12 +654,22 @@ pub fn paint_neural_core(
     phase: Phase,
     pulse: Option<(Instant, Color32)>,
     gaze: Option<egui::Pos2>,
+    core_texture: Option<&TextureHandle>,
 ) {
     let center = egui::pos2(rect.center().x + rect.width() * 0.015, rect.top() + rect.height() * 0.47);
     let breath = 1.0 + (time * 1.18).sin() * 0.009;
     let radius = (rect.width().min(rect.height()) * 0.35).clamp(130.0, 268.0) * breath;
     let tone = n_phase_color(phase);
     let painter = painter.with_clip_rect(rect);
+    if let Some(texture) = core_texture {
+        let size = rect.width().min(rect.height()) * 0.68;
+        painter.image(
+            texture.id(),
+            Rect::from_center_size(center, egui::vec2(size, size)),
+            Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+            Color32::from_rgba_unmultiplied(255, 128, 72, 92),
+        );
+    }
     let blink = n_blink(time);
 
     let gaze_vec = gaze.map(|pos| pos - center).unwrap_or(egui::Vec2::ZERO);
@@ -1334,7 +1397,7 @@ impl CompanionApp {
         egui::SidePanel::left("neural_left_rail")
             .exact_width(rail_w)
             .resizable(false)
-            .frame(egui::Frame::none().fill(Color32::from_rgba_unmultiplied(3, 8, 10, 196)).inner_margin(egui::Margin { left: 8, right: 16, top: 0, bottom: 0 }))
+            .frame(egui::Frame::none().fill(Color32::from_rgba_unmultiplied(3, 8, 10, 224)).inner_margin(egui::Margin { left: 8, right: 16, top: 0, bottom: 0 }))
             .show(ctx, |ui| {
                 ui.add_space(11.0);
                 egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
@@ -1614,7 +1677,7 @@ impl CompanionApp {
         egui::SidePanel::right("neural_right_rail")
             .exact_width(rail_w)
             .resizable(false)
-            .frame(egui::Frame::none().fill(Color32::from_rgba_unmultiplied(3, 8, 10, 196)).inner_margin(egui::Margin { left: 8, right: 16, top: 0, bottom: 0 }))
+            .frame(egui::Frame::none().fill(Color32::from_rgba_unmultiplied(3, 8, 10, 224)).inner_margin(egui::Margin { left: 8, right: 16, top: 0, bottom: 0 }))
             .show(ctx, |ui| {
                 ui.add_space(11.0);
                 egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
@@ -1711,7 +1774,7 @@ impl CompanionApp {
                         }
                     }
                 }
-                paint_neural_core(ui.painter(), rect, time, phase, self.last_pulse, gaze);
+                paint_neural_core(ui.painter(), rect, time, phase, self.last_pulse, gaze, self.cinematic_core.as_ref());
                 n_veil(ui.painter(), rect);
                 ui.add_space(12.0);
                 ui.horizontal(|ui| {
@@ -1732,7 +1795,7 @@ impl CompanionApp {
                     ui.vertical(|ui| {
                         ui.set_max_width(card_width);
                         let frame = egui::Frame::none()
-                            .fill(Color32::from_rgba_unmultiplied(3, 9, 11, 224))
+                            .fill(Color32::from_rgba_unmultiplied(3, 9, 11, 248))
                             .stroke(Stroke::new(1.0, n_alpha(phase_color, 44)))
                             .inner_margin(egui::Margin::symmetric(14, 12));
                         frame.show(ui, |ui| {
@@ -1795,10 +1858,13 @@ impl CompanionApp {
                         }
                     });
                 paint_depth_atmosphere(ui.painter(), rect, time, None, 0.0, gaze, 1.15);
-                paint_neural_core(ui.painter(), rect, time, Phase::Standby, self.last_pulse, gaze);
+                paint_neural_core(ui.painter(), rect, time, Phase::Standby, self.last_pulse, gaze, self.cinematic_core.as_ref());
                 n_veil(ui.painter(), rect);
+                if self.config.cinematic {
+                    ui.painter().rect_filled(rect, 0.0, Color32::from_rgba_unmultiplied(1, 3, 5, 54));
+                }
                 let auth_shell = Rect::from_center_size(rect.center() + egui::vec2(0.0, 14.0), egui::vec2((rect.width() * 0.54).clamp(540.0, 800.0), (rect.height() * 0.60).clamp(430.0, 550.0)));
-                ui.painter().rect_filled(auth_shell, 0.0, Color32::from_rgba_unmultiplied(3, 8, 10, 168));
+                ui.painter().rect_filled(auth_shell, 0.0, Color32::from_rgba_unmultiplied(3, 8, 10, 214));
                 ui.painter().rect_stroke(auth_shell, 0.0, Stroke::new(1.0_f32, n_alpha(n_accent(), 46)), egui::StrokeKind::Inside);
                 cz_corners(ui.painter(), auth_shell.shrink(1.0), n_accent());
                 for layer in 1..4 {
@@ -1814,7 +1880,7 @@ impl CompanionApp {
                     ui.add_space(22.0);
                     let checking = self.auth_phase == AuthPhase::Checking;
                     let frame = egui::Frame::none()
-                        .fill(Color32::from_rgba_unmultiplied(3, 9, 11, 228))
+                        .fill(Color32::from_rgba_unmultiplied(3, 9, 11, 246))
                         .stroke(Stroke::new(1.0, n_alpha(n_accent(), 60)))
                         .inner_margin(egui::Margin::symmetric(20, 18));
                     frame.show(ui, |ui| {

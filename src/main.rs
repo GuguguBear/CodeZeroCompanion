@@ -573,6 +573,8 @@ struct Config {
     #[serde(default = "default_true")]
     auto_update: bool,
     #[serde(default = "default_true")]
+    cinematic: bool,
+    #[serde(default = "default_true")]
     voice_enabled: bool,
     #[serde(default = "default_volume")]
     voice_volume: u8,
@@ -628,6 +630,7 @@ impl Default for Config {
             window_fullscreen: false,
             neural_ui: true,
             auto_update: true,
+            cinematic: true,
             voice_enabled: true,
             voice_volume: 80,
             voice_rate: 0,
@@ -1798,6 +1801,11 @@ struct CompanionApp {
     events: Vec<UiEvent>,
     hotkeys: HotkeyState,
     brand_texture: Option<TextureHandle>,
+    cinematic_warm: Option<TextureHandle>,
+    cinematic_cold: Option<TextureHandle>,
+    cinematic_violet: Option<TextureHandle>,
+    cinematic_core: Option<TextureHandle>,
+    alert_backdrop: Option<TextureHandle>,
     avatar_texture: Option<TextureHandle>,
     avatar_url: Option<String>,
     avatar_failed_url: Option<String>,
@@ -1856,6 +1864,11 @@ impl CompanionApp {
         let initial_companion_token = config.companion_token.clone();
         let has_saved_token = !initial_token.trim().is_empty();
         let brand_texture = load_brand_texture(&cc.egui_ctx);
+        let cinematic_warm = load_cinematic_texture(&cc.egui_ctx, include_bytes!("../assets/cinematic/bg_observation_warm.jpg"), "cz-cinematic-warm");
+        let cinematic_cold = load_cinematic_texture(&cc.egui_ctx, include_bytes!("../assets/cinematic/bg_observation_cold.jpg"), "cz-cinematic-cold");
+        let cinematic_violet = load_cinematic_texture(&cc.egui_ctx, include_bytes!("../assets/cinematic/bg_observation_violet.jpg"), "cz-cinematic-violet");
+        let cinematic_core = load_cinematic_texture(&cc.egui_ctx, include_bytes!("../assets/cinematic/core_gyro.png"), "cz-cinematic-core");
+        let alert_backdrop = load_cinematic_texture(&cc.egui_ctx, include_bytes!("../assets/cinematic/alert_breach.jpg"), "cz-alert-backdrop");
         let tray_icon = load_tray_icon();
         let path_edit = config.log_path.clone();
         let watcher = Some(Watcher::spawn(config.log_path.clone()));
@@ -1875,6 +1888,11 @@ impl CompanionApp {
             events: Vec::new(),
             hotkeys,
             brand_texture,
+            cinematic_warm,
+            cinematic_cold,
+            cinematic_violet,
+            cinematic_core,
+            alert_backdrop,
             avatar_texture: None,
             avatar_url: None,
             avatar_failed_url: None,
@@ -2935,6 +2953,15 @@ impl CompanionApp {
         }
     }
 
+    fn cinematic_background(&self) -> Option<&TextureHandle> {
+        if !self.config.cinematic { return None; }
+        match self.theme {
+            ThemeKind::Violet | ThemeKind::Neon | ThemeKind::Phosphor => self.cinematic_violet.as_ref(),
+            ThemeKind::Ice | ThemeKind::Minimal | ThemeKind::AcidGreen | ThemeKind::Blueprint | ThemeKind::Verdant => self.cinematic_cold.as_ref(),
+            _ => self.cinematic_warm.as_ref(),
+        }
+    }
+
     fn toggle_sound(&mut self) {
         self.sound_enabled = !self.sound_enabled;
         self.config.sound_enabled = self.sound_enabled;
@@ -3659,6 +3686,7 @@ impl CompanionApp {
         let fade = fade_raw * fade_raw * (3.0 - 2.0 * fade_raw);
         let flicker = if (age * 24.0).sin() > 0.78 { 0.55 } else { 1.0 };
         let tone = alert.kind.tone();
+        let alert_backdrop = self.alert_backdrop.clone();
         let mut dismiss = false;
         egui::Area::new(egui::Id::new("cz_alert_backdrop"))
             .order(egui::Order::Foreground)
@@ -3666,7 +3694,17 @@ impl CompanionApp {
             .show(ctx, |ui| {
                 let (rect, response) = ui.allocate_exact_size(screen.size(), Sense::click());
                 let p = ui.painter();
-                p.rect_filled(rect, 0.0, Color32::from_rgba_unmultiplied(1, 3, 5, (232.0 * fade) as u8));
+                if let Some(texture) = alert_backdrop.as_ref() {
+                    p.image(
+                        texture.id(),
+                        rect,
+                        Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                        Color32::from_rgba_unmultiplied(255, 255, 255, (226.0 * fade) as u8),
+                    );
+                    p.rect_filled(rect, 0.0, Color32::from_rgba_unmultiplied(1, 3, 5, (116.0 * fade) as u8));
+                } else {
+                    p.rect_filled(rect, 0.0, Color32::from_rgba_unmultiplied(1, 3, 5, (232.0 * fade) as u8));
+                }
                 // Defocused bokeh: small, dim light pools, never large opaque discs.
                 for i in 0..6 {
                     let x = screen.left() + screen.width() * bg_hash(i * 31 + 9);
@@ -3789,6 +3827,14 @@ impl CompanionApp {
                                 if flat_button(ui, "−", theme_accent()).clicked() { self.config.density = clamp_density(self.config.density - 0.05); set_global_density(self.config.density); install_style(ctx); }
                                 ui.label(RichText::new(format!("{}%", (self.config.density * 100.0).round() as i32)).font(cz_mono(12.0)).color(theme_ink()));
                                 if flat_button(ui, "+", theme_accent()).clicked() { self.config.density = clamp_density(self.config.density + 0.05); set_global_density(self.config.density); install_style(ctx); }
+                            });
+                            ui.add_space(10.0);
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new("电影级场景背景").font(cz_mono(12.0)).color(theme_muted()));
+                                if flat_button(ui, if self.config.cinematic { "开启" } else { "关闭" }, if self.config.cinematic { theme_accent() } else { theme_faint() }).clicked() {
+                                    self.config.cinematic = !self.config.cinematic;
+                                    save_config(&self.config);
+                                }
                             });
                             ui.add_space(12.0);
                             ui.label(RichText::new("自定义颜色 / CUSTOM PALETTE").font(cz_mono(12.0)).color(theme_faint()));
@@ -6325,7 +6371,8 @@ impl eframe::App for CompanionApp {
             }
         }
         if self.config.neural_ui {
-            neural_ui::paint_neural_space(ctx);
+            let cinematic = self.cinematic_background();
+            neural_ui::paint_neural_space(ctx, cinematic);
             self.neural_title_bar(ctx);
         } else {
             paint_background(ctx, !self.linked);
@@ -6482,6 +6529,22 @@ fn install_style(ctx: &egui::Context) {
         FontId::new(17.0 * font_scale(), FontFamily::Proportional),
     );
     ctx.set_style(style);
+}
+
+fn load_cinematic_texture(ctx: &egui::Context, bytes: &[u8], name: &'static str) -> Option<TextureHandle> {
+    let image = image::load_from_memory(bytes).ok()?;
+    // The cinematic plates are rendered at 2560x1440, but a 1920x1080
+    // GPU texture is visually indistinguishable behind the HUD and saves
+    // roughly 10 MB of VRAM per retained background.
+    let image = if image.width() > 1920 || image.height() > 1080 {
+        image.thumbnail(1920, 1080)
+    } else {
+        image
+    };
+    let image = image.to_rgba8();
+    let size = [image.width() as usize, image.height() as usize];
+    let color = egui::ColorImage::from_rgba_unmultiplied(size, image.as_raw());
+    Some(ctx.load_texture(name, color, TextureOptions::LINEAR))
 }
 
 fn load_brand_texture(ctx: &egui::Context) -> Option<TextureHandle> {
