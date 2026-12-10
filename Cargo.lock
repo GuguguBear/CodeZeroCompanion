@@ -352,7 +352,7 @@ dependencies = [
 
 [[package]]
 name = "code-zero-companion"
-version = "0.6.4"
+version = "0.6.5"
 dependencies = [
  "chrono",
  "eframe",

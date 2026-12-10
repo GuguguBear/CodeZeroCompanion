@@ -1,12 +1,12 @@
 # CODE ZERO / FIELD COMPANION
 
-本地 Windows 现场救援终端。当前为 **v0.6.4**，已接入网站账号 TOKEN、信标网络、值班、市场与站内信。
+本地 Windows 现场救援终端。当前为 **v0.6.5**，已接入网站账号 TOKEN、信标网络、值班、市场与站内信。
 
 ![NEURAL FIELD 主控台](docs/neural-main.png)
 
 ![NEURAL ACCESS 接入界面](docs/neural-auth.png)
 
-## v0.6.4 视觉系统
+## v0.6.5 视觉系统
 
 - **全屏模式**：标题栏全屏按钮 / `F11`，无边框自定义窗口继续可用；`Esc` 退出全屏。
 - **12 套主题**：极简、神经绿、余烬橙、冰川蓝、琥珀、极光紫、赤潮警戒、工程蓝图、黄铜航运、苔原生物、霓虹脉冲、磷光 CRT。每套都有独立背景语言、材质、光效和氛围，不只是换颜色。
@@ -232,9 +232,9 @@ TOKEN 只保存在本机配置中，传输时使用 Bearer 认证；服务端仅
 
 ## 发布
 
-- 版本：**0.6.4**
+- 版本：**0.6.5**
 - 便携构建：CodeZeroCompanion.exe
-- 安装包目录：dist/CodeZeroCompanion-0.6.4-win64/，包含安装/卸载脚本与 SHA-256 校验
+- 安装包目录：dist/CodeZeroCompanion-0.6.5-win64/，包含安装/卸载脚本与 SHA-256 校验
 - 代码签名：发布目录提供 sign-release.ps1；正式签名需要你自己的代码签名证书（PFX/证书指纹）。没有证书时 Windows SmartScreen 仍会提示未知发布者，这是平台限制，不是程序逻辑。
 
 ## 构建
