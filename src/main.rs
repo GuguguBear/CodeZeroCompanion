@@ -6375,7 +6375,7 @@ impl eframe::App for CompanionApp {
             neural_ui::paint_neural_space(ctx, cinematic);
             self.neural_title_bar(ctx);
         } else {
-            paint_background(ctx, !self.linked);
+            paint_background(ctx, !self.linked, self.cinematic_background());
             self.title_bar(ctx);
         }
         if !self.linked {
@@ -6615,10 +6615,23 @@ fn bg_arc(painter: &egui::Painter, center: Pos2, radius_x: f32, radius_y: f32, s
     painter.add(egui::Shape::line(points, Stroke::new(width, color)));
 }
 
-fn paint_background(ctx: &egui::Context, telemetry: bool) {
+fn paint_background(ctx: &egui::Context, telemetry: bool, cinematic: Option<&TextureHandle>) {
     let painter = ctx.layer_painter(egui::LayerId::background());
     let rect = ctx.screen_rect();
     let time = ctx.input(|input| input.time) as f32;
+    if let Some(texture) = cinematic {
+        let pointer = ctx.input(|input| input.pointer.hover_pos()).unwrap_or(rect.center());
+        let drift = egui::vec2(
+            (time * 0.02).sin() * 5.0 + (pointer.x - rect.center().x) / rect.width() * 10.0,
+            (time * 0.016).cos() * 3.0 + (pointer.y - rect.center().y) / rect.height() * 6.0,
+        );
+        let image_rect = Rect::from_center_size(rect.center() + drift, rect.size() * 1.06);
+        painter.image(texture.id(), image_rect, Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::from_rgba_unmultiplied(255, 255, 255, 218));
+        painter.rect_filled(rect, 0.0, Color32::from_rgba_unmultiplied(1, 4, 6, 72));
+        painter.rect_filled(Rect::from_min_max(rect.min, egui::pos2(rect.right(), rect.top() + rect.height() * 0.2)), 0.0, Color32::from_rgba_unmultiplied(0, 2, 4, 88));
+        painter.rect_filled(Rect::from_min_max(egui::pos2(rect.left(), rect.bottom() - rect.height() * 0.24), rect.max), 0.0, Color32::from_rgba_unmultiplied(0, 2, 4, 128));
+        return;
+    }
     paint_background_rect(&painter, rect, time, telemetry);
 }
 
