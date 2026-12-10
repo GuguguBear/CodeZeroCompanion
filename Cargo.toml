@@ -1,6 +1,6 @@
 [package]
 name = "code-zero-companion"
-version = "0.5.9"
+version = "0.6.0"
 edition = "2021"
 description = "CODE ZERO local field companion"
 build = "build.rs"

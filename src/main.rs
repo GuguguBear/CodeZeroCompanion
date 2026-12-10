@@ -154,40 +154,111 @@ enum ThemeKind {
     Ice,
     #[default]
     Minimal,
+    Violet,
+    Crimson,
+    Blueprint,
+    Brass,
+    Verdant,
+    Neon,
+    Phosphor,
 }
 
 impl ThemeKind {
+    const ALL: [ThemeKind; 12] = [
+        ThemeKind::Minimal,
+        ThemeKind::AcidGreen,
+        ThemeKind::AcidOrange,
+        ThemeKind::Ice,
+        ThemeKind::Amber,
+        ThemeKind::Violet,
+        ThemeKind::Crimson,
+        ThemeKind::Blueprint,
+        ThemeKind::Brass,
+        ThemeKind::Verdant,
+        ThemeKind::Neon,
+        ThemeKind::Phosphor,
+    ];
+
     fn label(self) -> &'static str {
         match self {
-            ThemeKind::AcidGreen => "酸性绿",
-            ThemeKind::AcidOrange => "酸性橙",
+            ThemeKind::AcidGreen => "神经绿",
+            ThemeKind::AcidOrange => "余烬橙",
             ThemeKind::Amber => "琥珀",
-            ThemeKind::Ice => "临床冰蓝",
-            ThemeKind::Minimal => "黑白",
+            ThemeKind::Ice => "冰川蓝",
+            ThemeKind::Minimal => "黑曜极简",
+            ThemeKind::Violet => "极光紫",
+            ThemeKind::Crimson => "赤潮警戒",
+            ThemeKind::Blueprint => "工程蓝图",
+            ThemeKind::Brass => "黄铜航运",
+            ThemeKind::Verdant => "苔原生物",
+            ThemeKind::Neon => "霓虹脉冲",
+            ThemeKind::Phosphor => "磷光 CRT",
         }
     }
     fn short(self) -> &'static str {
         match self {
-            ThemeKind::AcidGreen => "绿",
-            ThemeKind::AcidOrange => "橙",
+            ThemeKind::AcidGreen => "神经",
+            ThemeKind::AcidOrange => "余烬",
             ThemeKind::Amber => "琥珀",
-            ThemeKind::Ice => "冰蓝",
-            ThemeKind::Minimal => "黑白",
+            ThemeKind::Ice => "冰川",
+            ThemeKind::Minimal => "极简",
+            ThemeKind::Violet => "极光",
+            ThemeKind::Crimson => "赤潮",
+            ThemeKind::Blueprint => "蓝图",
+            ThemeKind::Brass => "黄铜",
+            ThemeKind::Verdant => "苔原",
+            ThemeKind::Neon => "霓虹",
+            ThemeKind::Phosphor => "磷光",
+        }
+    }
+    fn feature(self) -> &'static str {
+        match self {
+            ThemeKind::AcidGreen => "LIVING CIRCUIT / 活体回路",
+            ThemeKind::AcidOrange => "RISING EMBER / 上升火星",
+            ThemeKind::Amber => "WARM DUST / 琥珀尘埃",
+            ThemeKind::Ice => "FROSTED GLASS / 毛玻璃霜",
+            ThemeKind::Minimal => "PURE INSTRUMENT / 纯仪器",
+            ThemeKind::Violet => "AURORA VEIL / 极光帷幕",
+            ThemeKind::Crimson => "HAZARD DECK / 警戒甲板",
+            ThemeKind::Blueprint => "DRAFTING GRID / 制图网格",
+            ThemeKind::Brass => "ART DECO / 黄铜装饰",
+            ThemeKind::Verdant => "BIO CONTOUR / 生物轮廓",
+            ThemeKind::Neon => "CHROMA PULSE / 霓虹脉冲",
+            ThemeKind::Phosphor => "PHOSPHOR BURN / 磷光残影",
+        }
+    }
+    fn description(self) -> &'static str {
+        match self {
+            ThemeKind::AcidGreen => "冷绿神经场、丝线与活体虹膜。",
+            ThemeKind::AcidOrange => "暖橙火星、低照度舱内与热浪。",
+            ThemeKind::Amber => "旧式琥珀终端、暖色尘埃与金色仪表。",
+            ThemeKind::Ice => "霜蓝光学层、冷光与半透明玻璃。",
+            ThemeKind::Minimal => "只留下结构、文字与最少的信号。",
+            ThemeKind::Violet => "紫绿极光、远处星云与缓慢流动的帷幕。",
+            ThemeKind::Crimson => "黑红警戒、斜纹边界与高对比告警。",
+            ThemeKind::Blueprint => "工程蓝纸、密集网格与测量标记。",
+            ThemeKind::Brass => "黄铜边框、装饰弧线与复古航运厅。",
+            ThemeKind::Verdant => "苔绿呼吸、生物荧光与有机轮廓。",
+            ThemeKind::Neon => "洋红青蓝、扫描线与高饱和脉冲。",
+            ThemeKind::Phosphor => "琥珀绿 CRT、扫描线与磷光残影。",
         }
     }
     fn next(self) -> Self {
-        match self {
-            ThemeKind::AcidGreen => ThemeKind::AcidOrange,
-            ThemeKind::AcidOrange => ThemeKind::Amber,
-            ThemeKind::Amber => ThemeKind::Ice,
-            ThemeKind::Ice => ThemeKind::Minimal,
-            ThemeKind::Minimal => ThemeKind::AcidGreen,
-        }
+        let index = Self::ALL.iter().position(|kind| *kind == self).unwrap_or(0);
+        Self::ALL[(index + 1) % Self::ALL.len()]
     }
 }
 
 #[derive(Clone, Copy)]
 struct Palette {
+    bg: Color32,
+    panel: Color32,
+    panel_2: Color32,
+    line: Color32,
+    faint: Color32,
+    ink: Color32,
+    ink_soft: Color32,
+    muted: Color32,
     accent: Color32,
     accent_dim: Color32,
     accent_faint: Color32,
@@ -198,54 +269,110 @@ struct Palette {
 }
 
 fn palette_for(kind: ThemeKind) -> Palette {
-    match kind {
-        ThemeKind::AcidGreen => Palette {
-            accent: Color32::from_rgb(119, 244, 212),
-            accent_dim: Color32::from_rgb(60, 185, 160),
-            accent_faint: Color32::from_rgba_premultiplied(12, 25, 22, 28),
-            amber: Color32::from_rgb(255, 196, 107),
-            cyan: Color32::from_rgb(126, 214, 235),
-            hazard: Color32::from_rgb(222, 183, 91),
-            glow: Color32::from_rgba_premultiplied(55, 170, 145, 46),
-        },
-        ThemeKind::AcidOrange => Palette {
-            accent: Color32::from_rgb(255, 122, 60),
-            accent_dim: Color32::from_rgb(185, 74, 37),
-            accent_faint: Color32::from_rgba_premultiplied(30, 14, 8, 34),
-            amber: Color32::from_rgb(255, 209, 102),
-            cyan: Color32::from_rgb(255, 179, 138),
-            hazard: Color32::from_rgb(240, 180, 41),
-            glow: Color32::from_rgba_premultiplied(190, 80, 30, 46),
-        },
-        ThemeKind::Amber => Palette {
-            accent: Color32::from_rgb(255, 193, 92),
-            accent_dim: Color32::from_rgb(183, 132, 47),
-            accent_faint: Color32::from_rgba_premultiplied(30, 22, 8, 34),
-            amber: Color32::from_rgb(255, 216, 154),
-            cyan: Color32::from_rgb(255, 224, 168),
-            hazard: Color32::from_rgb(224, 169, 59),
-            glow: Color32::from_rgba_premultiplied(190, 140, 40, 46),
-        },
-        ThemeKind::Minimal => Palette {
-            accent: Color32::from_rgb(238, 238, 238),
-            accent_dim: Color32::from_rgb(154, 154, 154),
-            accent_faint: Color32::from_rgba_premultiplied(20, 20, 20, 22),
-            amber: Color32::from_rgb(204, 204, 204),
-            cyan: Color32::from_rgb(245, 245, 245),
-            hazard: Color32::from_rgb(126, 126, 126),
-            glow: Color32::from_rgba_premultiplied(0, 0, 0, 0),
-        },
-        ThemeKind::Ice => Palette {
-            accent: Color32::from_rgb(126, 214, 235),
-            accent_dim: Color32::from_rgb(58, 143, 168),
-            accent_faint: Color32::from_rgba_premultiplied(8, 20, 26, 34),
-            amber: Color32::from_rgb(255, 196, 107),
-            cyan: Color32::from_rgb(184, 242, 255),
-            hazard: Color32::from_rgb(138, 217, 236),
-            glow: Color32::from_rgba_premultiplied(60, 150, 180, 46),
-        },
+    let (bg, panel, panel_2, line, faint, ink, ink_soft, muted, accent, accent_dim, amber, cyan, hazard, glow) = match kind {
+        ThemeKind::AcidGreen => (
+            Color32::from_rgb(3, 8, 10), Color32::from_rgb(4, 11, 12), Color32::from_rgb(7, 15, 17),
+            Color32::from_rgba_unmultiplied(119, 244, 212, 24), Color32::from_rgb(66, 77, 75),
+            Color32::from_rgb(239, 248, 244), Color32::from_rgb(207, 226, 220), Color32::from_rgb(126, 144, 141),
+            Color32::from_rgb(119, 244, 212), Color32::from_rgb(60, 185, 160), Color32::from_rgb(255, 196, 107),
+            Color32::from_rgb(126, 214, 235), Color32::from_rgb(255, 106, 72), Color32::from_rgba_premultiplied(55, 170, 145, 46),
+        ),
+        ThemeKind::AcidOrange => (
+            Color32::from_rgb(13, 6, 4), Color32::from_rgb(18, 9, 5), Color32::from_rgb(27, 14, 8),
+            Color32::from_rgba_unmultiplied(255, 150, 90, 24), Color32::from_rgb(114, 81, 66),
+            Color32::from_rgb(255, 240, 224), Color32::from_rgb(234, 210, 188), Color32::from_rgb(173, 127, 101),
+            Color32::from_rgb(255, 122, 60), Color32::from_rgb(185, 74, 37), Color32::from_rgb(255, 209, 102),
+            Color32::from_rgb(255, 179, 138), Color32::from_rgb(255, 76, 62), Color32::from_rgba_premultiplied(190, 80, 30, 46),
+        ),
+        ThemeKind::Amber => (
+            Color32::from_rgb(12, 9, 4), Color32::from_rgb(17, 13, 6), Color32::from_rgb(25, 19, 9),
+            Color32::from_rgba_unmultiplied(255, 207, 112, 24), Color32::from_rgb(112, 92, 58),
+            Color32::from_rgb(255, 242, 205), Color32::from_rgb(232, 211, 165), Color32::from_rgb(172, 142, 91),
+            Color32::from_rgb(255, 193, 92), Color32::from_rgb(183, 132, 47), Color32::from_rgb(255, 216, 154),
+            Color32::from_rgb(255, 224, 168), Color32::from_rgb(255, 146, 72), Color32::from_rgba_premultiplied(190, 140, 40, 46),
+        ),
+        ThemeKind::Ice => (
+            Color32::from_rgb(4, 12, 18), Color32::from_rgb(6, 18, 26), Color32::from_rgb(9, 26, 37),
+            Color32::from_rgba_unmultiplied(157, 231, 255, 26), Color32::from_rgb(83, 115, 129),
+            Color32::from_rgb(239, 251, 255), Color32::from_rgb(203, 231, 242), Color32::from_rgb(128, 168, 184),
+            Color32::from_rgb(126, 214, 235), Color32::from_rgb(58, 143, 168), Color32::from_rgb(255, 213, 154),
+            Color32::from_rgb(184, 242, 255), Color32::from_rgb(255, 123, 108), Color32::from_rgba_premultiplied(60, 150, 180, 46),
+        ),
+        ThemeKind::Minimal => (
+            Color32::from_rgb(7, 7, 8), Color32::from_rgb(11, 11, 12), Color32::from_rgb(16, 16, 18),
+            Color32::from_rgba_unmultiplied(230, 230, 230, 22), Color32::from_rgb(92, 92, 95),
+            Color32::from_rgb(245, 245, 245), Color32::from_rgb(208, 208, 208), Color32::from_rgb(142, 142, 145),
+            Color32::from_rgb(238, 238, 238), Color32::from_rgb(154, 154, 154), Color32::from_rgb(204, 204, 204),
+            Color32::from_rgb(245, 245, 245), Color32::from_rgb(220, 220, 220), Color32::from_rgba_premultiplied(0, 0, 0, 0),
+        ),
+        ThemeKind::Violet => (
+            Color32::from_rgb(6, 5, 16), Color32::from_rgb(9, 8, 24), Color32::from_rgb(14, 12, 34),
+            Color32::from_rgba_unmultiplied(177, 140, 255, 26), Color32::from_rgb(93, 84, 120),
+            Color32::from_rgb(243, 238, 255), Color32::from_rgb(212, 202, 237), Color32::from_rgb(150, 138, 177),
+            Color32::from_rgb(177, 140, 255), Color32::from_rgb(105, 82, 170), Color32::from_rgb(125, 255, 221),
+            Color32::from_rgb(220, 201, 255), Color32::from_rgb(255, 123, 180), Color32::from_rgba_premultiplied(120, 80, 220, 46),
+        ),
+        ThemeKind::Crimson => (
+            Color32::from_rgb(13, 4, 5), Color32::from_rgb(18, 6, 7), Color32::from_rgb(26, 9, 10),
+            Color32::from_rgba_unmultiplied(255, 111, 100, 24), Color32::from_rgb(114, 74, 70),
+            Color32::from_rgb(255, 240, 236), Color32::from_rgb(235, 201, 195), Color32::from_rgb(175, 125, 118),
+            Color32::from_rgb(255, 91, 85), Color32::from_rgb(170, 49, 48), Color32::from_rgb(255, 188, 142),
+            Color32::from_rgb(255, 154, 135), Color32::from_rgb(255, 222, 150), Color32::from_rgba_premultiplied(180, 50, 45, 46),
+        ),
+        ThemeKind::Blueprint => (
+            Color32::from_rgb(3, 12, 24), Color32::from_rgb(5, 18, 34), Color32::from_rgb(7, 25, 46),
+            Color32::from_rgba_unmultiplied(132, 200, 255, 28), Color32::from_rgb(82, 112, 135),
+            Color32::from_rgb(232, 246, 255), Color32::from_rgb(188, 220, 242), Color32::from_rgb(123, 163, 192),
+            Color32::from_rgb(132, 200, 255), Color32::from_rgb(70, 130, 180), Color32::from_rgb(255, 210, 122),
+            Color32::from_rgb(141, 233, 255), Color32::from_rgb(255, 132, 110), Color32::from_rgba_premultiplied(60, 120, 190, 42),
+        ),
+        ThemeKind::Brass => (
+            Color32::from_rgb(14, 10, 5), Color32::from_rgb(20, 14, 7), Color32::from_rgb(30, 21, 10),
+            Color32::from_rgba_unmultiplied(228, 188, 110, 28), Color32::from_rgb(112, 91, 62),
+            Color32::from_rgb(246, 232, 202), Color32::from_rgb(221, 200, 161), Color32::from_rgb(172, 145, 105),
+            Color32::from_rgb(228, 188, 110), Color32::from_rgb(145, 111, 55), Color32::from_rgb(201, 211, 161),
+            Color32::from_rgb(245, 215, 156), Color32::from_rgb(196, 107, 88), Color32::from_rgba_premultiplied(170, 120, 45, 46),
+        ),
+        ThemeKind::Verdant => (
+            Color32::from_rgb(4, 12, 8), Color32::from_rgb(6, 18, 12), Color32::from_rgb(9, 27, 18),
+            Color32::from_rgba_unmultiplied(140, 240, 168, 24), Color32::from_rgb(76, 112, 91),
+            Color32::from_rgb(234, 255, 242), Color32::from_rgb(194, 232, 210), Color32::from_rgb(127, 175, 148),
+            Color32::from_rgb(140, 240, 168), Color32::from_rgb(79, 169, 120), Color32::from_rgb(211, 255, 158),
+            Color32::from_rgb(168, 255, 197), Color32::from_rgb(255, 155, 138), Color32::from_rgba_premultiplied(60, 160, 90, 42),
+        ),
+        ThemeKind::Neon => (
+            Color32::from_rgb(9, 2, 14), Color32::from_rgb(14, 4, 21), Color32::from_rgb(21, 6, 31),
+            Color32::from_rgba_unmultiplied(255, 80, 215, 26), Color32::from_rgb(108, 73, 120),
+            Color32::from_rgb(255, 240, 255), Color32::from_rgb(232, 200, 242), Color32::from_rgb(173, 120, 187),
+            Color32::from_rgb(255, 63, 216), Color32::from_rgb(154, 38, 135), Color32::from_rgb(255, 207, 85),
+            Color32::from_rgb(67, 247, 255), Color32::from_rgb(255, 76, 155), Color32::from_rgba_premultiplied(210, 40, 170, 46),
+        ),
+        ThemeKind::Phosphor => (
+            Color32::from_rgb(7, 9, 3), Color32::from_rgb(11, 14, 5), Color32::from_rgb(17, 22, 8),
+            Color32::from_rgba_unmultiplied(255, 207, 112, 22), Color32::from_rgb(105, 91, 49),
+            Color32::from_rgb(255, 234, 170), Color32::from_rgb(230, 205, 133), Color32::from_rgb(172, 143, 79),
+            Color32::from_rgb(255, 207, 112), Color32::from_rgb(142, 111, 45), Color32::from_rgb(182, 255, 154),
+            Color32::from_rgb(255, 233, 168), Color32::from_rgb(255, 145, 76), Color32::from_rgba_premultiplied(170, 140, 40, 42),
+        ),
+    };
+    Palette {
+        bg, panel, panel_2, line, faint, ink, ink_soft, muted, accent,
+        accent_dim, accent_faint: Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 28),
+        amber, cyan, hazard, glow,
     }
 }
+
+fn theme_bg() -> Color32 { active_palette().bg }
+fn theme_panel() -> Color32 { active_palette().panel }
+fn theme_panel_2() -> Color32 { active_palette().panel_2 }
+fn theme_line() -> Color32 { active_palette().line }
+fn theme_faint() -> Color32 { active_palette().faint }
+fn theme_ink() -> Color32 { active_palette().ink }
+fn theme_ink_soft() -> Color32 { active_palette().ink_soft }
+fn theme_muted() -> Color32 { active_palette().muted }
+fn theme_accent() -> Color32 { active_palette().accent }
+fn theme_amber() -> Color32 { active_palette().amber }
+fn theme_hazard() -> Color32 { active_palette().hazard }
 
 static ACTIVE_PALETTE: OnceLock<RwLock<Palette>> = OnceLock::new();
 static ACTIVE_THEME: OnceLock<RwLock<ThemeKind>> = OnceLock::new();
@@ -346,6 +473,8 @@ struct Config {
     window_pos: Option<[f32; 2]>,
     #[serde(default)]
     window_maximized: bool,
+    #[serde(default)]
+    window_fullscreen: bool,
     #[serde(default = "default_true")]
     neural_ui: bool,
 }
@@ -372,6 +501,7 @@ impl Default for Config {
             window_size: None,
             window_pos: None,
             window_maximized: false,
+            window_fullscreen: false,
             neural_ui: true,
         }
     }
@@ -1464,6 +1594,8 @@ struct CompanionApp {
     request_focus_location: bool,
     font_scale: f32,
     maximized: bool,
+    fullscreen: bool,
+    show_themes: bool,
     sound_enabled: bool,
     brief_target: Option<serde_json::Value>,
     show_log: bool,
@@ -1496,6 +1628,7 @@ impl CompanionApp {
         let initial_theme = config.theme;
         let initial_sound = config.sound_enabled;
         let initial_maximized = config.window_maximized;
+        let initial_fullscreen = config.window_fullscreen;
         let initial_server = config.server_url.clone();
         let initial_companion_token = config.companion_token.clone();
         let has_saved_token = !initial_token.trim().is_empty();
@@ -1530,6 +1663,8 @@ impl CompanionApp {
             request_focus_location: false,
             font_scale: initial_font_scale,
             maximized: initial_maximized,
+            fullscreen: initial_fullscreen,
+            show_themes: false,
             sound_enabled: initial_sound,
             brief_target: None,
             show_log: false,
@@ -2959,6 +3094,13 @@ impl CompanionApp {
         if info.minimized.unwrap_or(false) {
             return;
         }
+        let fullscreen = info.fullscreen.unwrap_or(false);
+        self.fullscreen = fullscreen;
+        self.config.window_fullscreen = fullscreen;
+        if fullscreen {
+            save_config(&self.config);
+            return;
+        }
         let Some(rect) = info.outer_rect.or(info.inner_rect) else { return };
         let maximized = info.maximized.unwrap_or(false);
         let size = rect.size();
@@ -2992,6 +3134,16 @@ impl CompanionApp {
         }
     }
 
+    fn toggle_fullscreen(&mut self, ctx: &egui::Context) {
+        self.fullscreen = !self.fullscreen;
+        self.config.window_fullscreen = self.fullscreen;
+        save_config(&self.config);
+        ctx.send_viewport_cmd(ViewportCommand::Fullscreen(self.fullscreen));
+        if self.config.neural_ui {
+            install_style(ctx);
+        }
+    }
+
     fn change_theme(&mut self, theme: ThemeKind, ctx: &egui::Context) {
         self.theme = theme;
         self.config.theme = theme;
@@ -2999,6 +3151,63 @@ impl CompanionApp {
         set_active_palette(theme);
         set_global_font_scale(self.font_scale);
         install_style(ctx);
+    }
+
+    fn theme_overlay(&mut self, ctx: &egui::Context) {
+        if !self.show_themes { return; }
+        let screen = ctx.screen_rect();
+        let width = (screen.width() - 80.0).clamp(660.0, 760.0);
+        let mut close = false;
+        egui::Window::new("视觉系统 / VISUAL SYSTEMS")
+            .id(egui::Id::new("cz_theme_picker"))
+            .anchor(Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .title_bar(false)
+            .resizable(false)
+            .collapsible(false)
+            .default_width(width)
+            .frame(
+                egui::Frame::none()
+                    .fill(theme_panel())
+                    .stroke(Stroke::new(1.0, theme_line()))
+                    .inner_margin(egui::Margin::symmetric(18, 16)),
+            )
+            .show(ctx, |ui| {
+                ui.set_width(width);
+                ui.horizontal(|ui| {
+                    ui.vertical(|ui| {
+                        ui.label(RichText::new("VISUAL SYSTEMS / 视觉系统").font(cz_mono(12.0)).color(theme_accent()));
+                        ui.label(RichText::new("选择你的界面人格。").font(cz_display(28.0)).color(theme_ink()).strong());
+                        ui.label(RichText::new("每一套主题都有独立的光线、材质和背景语言，功能与布局保持一致。").font(cz_mono(12.0)).color(theme_muted()));
+                    });
+                    ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
+                        if flat_button(ui, "×", theme_muted()).clicked() { close = true; }
+                    });
+                });
+                ui.add_space(8.0);
+                ui.painter().line_segment([ui.cursor().left_top(), egui::pos2(ui.cursor().left_top().x + width - 36.0, ui.cursor().left_top().y)], Stroke::new(1.0, theme_line()));
+                ui.add_space(9.0);
+                egui::Grid::new("cz_theme_grid").num_columns(3).spacing(egui::vec2(12.0, 12.0)).show(ui, |ui| {
+                    for (index, kind) in ThemeKind::ALL.iter().enumerate() {
+                        let selected = self.theme == *kind;
+                        let response = theme_card(ui, *kind, selected);
+                        if response.clicked() {
+                            self.change_theme(*kind, ctx);
+                        }
+                        if index % 3 == 2 { ui.end_row(); }
+                    }
+                });
+                ui.add_space(9.0);
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("当前").font(cz_mono(12.0)).color(theme_faint()));
+                    ui.label(RichText::new(self.theme.label()).font(cz_mono(12.0)).color(theme_accent()).strong());
+                    ui.label(RichText::new("·").font(cz_mono(12.0)).color(theme_faint()));
+                    ui.label(RichText::new(self.theme.feature()).font(cz_mono(12.0)).color(theme_muted()));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if flat_button(ui, "关闭 / ESC", theme_muted()).clicked() { close = true; }
+                    });
+                });
+            });
+        if close { self.show_themes = false; }
     }
 
     fn user_name(&self) -> String {
@@ -4136,6 +4345,9 @@ impl CompanionApp {
                         if cz_window_button(ui, 0).clicked() {
                             ctx.send_viewport_cmd(ViewportCommand::Minimized(true));
                         }
+                        if cz_window_button(ui, 3).clicked() {
+                            self.toggle_fullscreen(ctx);
+                        }
                         ui.add_space(10.0);
                         ui.label(
                             RichText::new(format!("字号 {}%", self.font_percent()))
@@ -4148,7 +4360,7 @@ impl CompanionApp {
                 });
                 let drag_rect = Rect::from_min_max(
                     egui::pos2(rect.left() + 4.0, rect.top() + 1.0),
-                    egui::pos2(rect.right() - 158.0, rect.bottom() - 1.0),
+                    egui::pos2(rect.right() - 198.0, rect.bottom() - 1.0),
                 );
                 let drag = ui.interact(drag_rect, ui.id().with("cz_title_drag"), Sense::click_and_drag());
                 if drag.drag_started() {
@@ -4382,15 +4594,14 @@ impl CompanionApp {
                         }
                     });
                 });
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(RichText::new("主题").font(cz_mono(12.0)).color(FAINT));
-                    for kind in [ThemeKind::Minimal, ThemeKind::Ice, ThemeKind::Amber, ThemeKind::AcidOrange, ThemeKind::AcidGreen] {
-                        let selected = self.theme == kind;
-                        let short = match kind { ThemeKind::Minimal => "黑", ThemeKind::Ice => "冰", ThemeKind::Amber => "琥", ThemeKind::AcidOrange => "橙", ThemeKind::AcidGreen => "绿" };
-                        if flat_button(ui, "■", if selected { accent() } else { FAINT }).on_hover_text(short).clicked() {
-                            self.change_theme(kind, ctx);
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("视觉系统").font(cz_mono(12.0)).color(FAINT));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.add_space(8.0);
+                        if flat_button(ui, &format!("{} ›", self.theme.short()), accent()).on_hover_text("打开主题选择器 / F10").clicked() {
+                            self.show_themes = true;
                         }
-                    }
+                    });
                 });
                 ui.add_space(7.0);
             });
@@ -5123,6 +5334,35 @@ fn cz_action_tile(ui: &mut egui::Ui, width: f32, tag: &str, title: &str, sub: &s
     response
 }
 
+fn theme_card(ui: &mut egui::Ui, kind: ThemeKind, selected: bool) -> egui::Response {
+    let palette = palette_for(kind);
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(204.0, 94.0), Sense::click());
+    let painter = ui.painter();
+    let hover = response.hovered();
+    painter.rect_filled(rect, 0.0, palette.bg);
+    painter.rect_filled(Rect::from_min_max(rect.min, egui::pos2(rect.right(), rect.top() + 27.0)), 0.0, palette.panel);
+    let border = if selected { palette.accent } else if hover { palette.accent_dim } else { palette.line };
+    painter.rect_stroke(rect, 0.0, Stroke::new(if selected { 1.5 } else { 1.0 }, border), egui::StrokeKind::Inside);
+    // Three depth bands become a tiny preview of the theme's atmosphere.
+    for band in 0..3 {
+        let y = rect.top() + 7.0 + band as f32 * 4.0;
+        let alpha = [110u8, 55, 28][band];
+        painter.line_segment(
+            [egui::pos2(rect.left() + 9.0, y), egui::pos2(rect.right() - 9.0, y)],
+            Stroke::new(1.0, Color32::from_rgba_unmultiplied(palette.accent.r(), palette.accent.g(), palette.accent.b(), alpha)),
+        );
+    }
+    painter.circle_filled(egui::pos2(rect.right() - 18.0, rect.top() + 13.0), 6.0, Color32::from_rgba_unmultiplied(palette.accent.r(), palette.accent.g(), palette.accent.b(), 52));
+    painter.circle_stroke(egui::pos2(rect.right() - 18.0, rect.top() + 13.0), 10.0, Stroke::new(0.7, palette.accent_dim));
+    painter.text(egui::pos2(rect.left() + 10.0, rect.top() + 41.0), Align2::LEFT_CENTER, kind.label(), cz_display(16.0), palette.ink);
+    painter.text(egui::pos2(rect.left() + 10.0, rect.top() + 61.0), Align2::LEFT_CENTER, kind.feature(), cz_mono(12.0), palette.accent);
+    painter.text(egui::pos2(rect.left() + 10.0, rect.top() + 78.0), Align2::LEFT_CENTER, kind.description(), cz_mono(12.0), palette.muted);
+    if selected {
+        painter.circle_filled(egui::pos2(rect.left() + 12.0, rect.top() + 13.0), 2.5, palette.accent);
+    }
+    response
+}
+
 fn cz_window_button(ui: &mut egui::Ui, kind: u8) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(egui::vec2(29.0, 23.0), Sense::click());
     let painter = ui.painter();
@@ -5138,9 +5378,19 @@ fn cz_window_button(ui: &mut egui::Ui, kind: u8) -> egui::Response {
         1 => {
             painter.rect_stroke(Rect::from_center_size(c, egui::vec2(10.0, 9.0)), 0.0, stroke, egui::StrokeKind::Inside);
         }
-        _ => {
+        2 => {
             painter.line_segment([egui::pos2(c.x - 4.5, c.y - 4.5), egui::pos2(c.x + 4.5, c.y + 4.5)], stroke);
             painter.line_segment([egui::pos2(c.x + 4.5, c.y - 4.5), egui::pos2(c.x - 4.5, c.y + 4.5)], stroke);
+        }
+        _ => {
+            painter.line_segment([egui::pos2(c.x - 4.5, c.y - 4.5), egui::pos2(c.x - 1.5, c.y - 4.5)], stroke);
+            painter.line_segment([egui::pos2(c.x - 4.5, c.y - 4.5), egui::pos2(c.x - 4.5, c.y - 1.5)], stroke);
+            painter.line_segment([egui::pos2(c.x + 4.5, c.y - 4.5), egui::pos2(c.x + 1.5, c.y - 4.5)], stroke);
+            painter.line_segment([egui::pos2(c.x + 4.5, c.y - 4.5), egui::pos2(c.x + 4.5, c.y - 1.5)], stroke);
+            painter.line_segment([egui::pos2(c.x - 4.5, c.y + 4.5), egui::pos2(c.x - 1.5, c.y + 4.5)], stroke);
+            painter.line_segment([egui::pos2(c.x - 4.5, c.y + 4.5), egui::pos2(c.x - 4.5, c.y + 1.5)], stroke);
+            painter.line_segment([egui::pos2(c.x + 4.5, c.y + 4.5), egui::pos2(c.x + 1.5, c.y + 4.5)], stroke);
+            painter.line_segment([egui::pos2(c.x + 4.5, c.y + 4.5), egui::pos2(c.x + 4.5, c.y + 1.5)], stroke);
         }
     }
     response
@@ -5250,6 +5500,9 @@ impl eframe::App for CompanionApp {
         self.enforce_min_window(ctx);
         self.spawn_poll();
         self.spawn_social_poll();
+        if ctx.input(|input| input.key_pressed(egui::Key::F11)) {
+            self.toggle_fullscreen(ctx);
+        }
         if ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
             if self.show_request { self.show_request = false; }
             else if self.brief_target.is_some() { self.brief_target = None; }
@@ -5258,11 +5511,16 @@ impl eframe::App for CompanionApp {
             else if self.cancel_target.is_some() { self.cancel_target = None; self.action_error = None; }
             else if self.handover_target.is_some() { self.handover_target = None; self.action_error = None; }
             else if self.show_log { self.show_log = false; }
+            else if self.show_themes { self.show_themes = false; }
+            else if self.fullscreen { self.toggle_fullscreen(ctx); }
         }
-        let overlay_open = self.show_request || self.brief_target.is_some() || self.complete_target.is_some() || self.rate_target.is_some() || self.cancel_target.is_some() || self.handover_target.is_some() || self.show_log;
+        let overlay_open = self.show_themes || self.show_request || self.brief_target.is_some() || self.complete_target.is_some() || self.rate_target.is_some() || self.cancel_target.is_some() || self.handover_target.is_some() || self.show_log;
         if !overlay_open && ctx.input(|input| (input.modifiers.command || input.modifiers.ctrl) && input.key_pressed(egui::Key::N)) {
             self.show_request = true;
             self.action_error = None;
+        }
+        if ctx.input(|input| input.key_pressed(egui::Key::F10)) {
+            self.show_themes = !self.show_themes;
         }
         if !overlay_open && ctx.input(|input| (input.modifiers.command || input.modifiers.ctrl) && input.key_pressed(egui::Key::L)) {
             self.show_log = true;
@@ -5309,6 +5567,7 @@ impl eframe::App for CompanionApp {
                 self.auth_overlay(ctx);
             }
             self.update_overlay(ctx);
+            self.theme_overlay(ctx);
             if self.config.neural_ui { neural_ui::paint_neural_overlay(ctx); } else { paint_crt_overlay(ctx); }
             paint_window_frame(ctx);
             self.handle_window_resize(ctx);
@@ -5341,6 +5600,7 @@ impl eframe::App for CompanionApp {
             }
         }
         self.notice_overlay(ctx);
+        self.theme_overlay(ctx);
         self.update_overlay(ctx);
         if self.config.neural_ui { neural_ui::paint_neural_overlay(ctx); } else { paint_crt_overlay(ctx); }
         paint_window_frame(ctx);
@@ -6196,6 +6456,9 @@ fn main() -> eframe::Result<()> {
     }
     if saved.window_maximized {
         viewport = viewport.with_maximized(true);
+    }
+    if saved.window_fullscreen {
+        viewport = viewport.with_fullscreen(true);
     }
     if let Some(icon) = load_window_icon() {
         viewport = viewport.with_icon(Arc::new(icon));
